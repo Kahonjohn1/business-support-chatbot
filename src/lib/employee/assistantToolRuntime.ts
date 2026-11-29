@@ -59,6 +59,11 @@ interface ApprovalRow {
   requested_by: string | null;
   decision_by: string | null;
   decision_at: string | null;
+  execution_started_at: string | null;
+  execution_completed_at: string | null;
+  execution_result: unknown;
+  failure_reason: string | null;
+  task_id: string | null;
   created_at: string;
   expires_at: string;
   details: unknown;
@@ -177,6 +182,11 @@ function approvalPayload(row: ApprovalRow) {
     requestedBy: row.requested_by,
     decisionBy: row.decision_by,
     decisionAt: row.decision_at,
+    taskId: row.task_id,
+    executionStartedAt: row.execution_started_at,
+    executionCompletedAt: row.execution_completed_at,
+    executionResult: row.execution_result,
+    failureReason: row.failure_reason,
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     details: row.details,
@@ -429,7 +439,7 @@ async function checkApprovals(
   const supabase = await createClient();
   let query = supabase
     .from("approvals")
-    .select("id, approval_ref, tool_name, summary, status, requested_by, decision_by, decision_at, created_at, expires_at, details")
+    .select("id, approval_ref, tool_name, summary, status, requested_by, decision_by, decision_at, task_id, execution_started_at, execution_completed_at, execution_result, failure_reason, created_at, expires_at, details")
     .order("created_at", { ascending: false })
     .limit(args.limit);
   if (args.status) query = query.eq("status", args.status);

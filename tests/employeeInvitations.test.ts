@@ -482,3 +482,68 @@ test("grants service_role profile upsert privileges without widening access", as
     "GRANT INSERT, UPDATE ON TABLE public.employee_profiles TO service_role;"
   );
 });
+
+test("grants service_role company membership read access without widening access", async () => {
+  const migration = await readFile(
+    new URL(
+      "../supabase/migrations/20261128000000_grant_company_memberships_select_to_service_role.sql",
+      import.meta.url
+    ),
+    "utf8"
+  );
+
+  assert.equal(
+    migration.trim(),
+    "GRANT SELECT ON TABLE public.company_memberships TO service_role;"
+  );
+});
+
+test("accept invitation RPC uses integer ROW_COUNT handling", async () => {
+  const migration = await readFile(
+    new URL(
+      "../supabase/migrations/20261128010000_fix_accept_company_invitation_row_count_type.sql",
+      import.meta.url
+    ),
+    "utf8"
+  );
+
+  assert.match(migration, /declare\s+v_updated integer;/);
+  assert.match(migration, /get diagnostics v_updated = row_count;/);
+  assert.match(migration, /return v_updated > 0;/);
+  assert.doesNotMatch(migration, /v_updated boolean;/);
+});
+
+test("accept invitation RPC preserves guarded invitation activation", async () => {
+  const migration = await readFile(
+    new URL(
+      "../supabase/migrations/20261128010000_fix_accept_company_invitation_row_count_type.sql",
+      import.meta.url
+    ),
+    "utf8"
+  );
+
+  assert.match(migration, /security definer/);
+  assert.match(migration, /set search_path = ''/);
+  assert.match(migration, /if auth\.uid\(\) is null then/);
+  assert.match(
+    migration,
+    /p_company_id <> '3f8a2d64-9c1e-4f5b-a7d0-6b2e1c9f4a80'::uuid/
+  );
+  assert.match(
+    migration,
+    /set status = 'active',\s+joined_at = coalesce\(m\.joined_at, now\(\)\)/
+  );
+  assert.match(
+    migration,
+    /where m\.company_id = p_company_id\s+and m\.user_id = auth\.uid\(\)\s+and m\.status = 'invited'\s+and m\.role::text in \('admin', 'operator', 'viewer'\)/
+  );
+  assert.match(migration, /alter function public\.accept_company_invitation\(uuid\) owner to postgres;/);
+  assert.match(
+    migration,
+    /revoke all on function public\.accept_company_invitation\(uuid\) from public, anon, authenticated, service_role;/
+  );
+  assert.match(
+    migration,
+    /grant execute on function public\.accept_company_invitation\(uuid\) to authenticated;/
+  );
+});

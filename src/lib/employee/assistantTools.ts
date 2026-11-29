@@ -164,7 +164,7 @@ export const CHECK_APPROVALS_TOOL: ToolDefinition = {
   function: {
     name: "check_approvals",
     description:
-      "Check approval requests authorised for employees with approval-review permission.",
+      "Check approval requests and their verified execution results for employees with approval-review permission.",
     parameters: {
       type: "object",
       properties: {
@@ -217,7 +217,7 @@ export const EMPLOYEE_ASSISTANT_SYSTEM_INSTRUCTION = [
   "Company and employee identity are fixed by the authenticated server session. Never ask for or accept a company ID, user ID, role, or database filter from the user.",
   "Use only the registered tools for company records. If a requested operation needs an unregistered tool, say it is not allowed.",
   "If a tool returns an authorization or validation error, report it plainly and do not retry with altered identifiers.",
-  "Changes that require approval must be submitted for review. Never claim that a change was applied before approval.",
+  "Changes that require approval must be submitted for review. Never claim that a change was applied before approval or before check_approvals reports a verified execution result.",
   "Keep answers concise, factual, and scoped to the authenticated employee's company.",
 ].join("\n");
 

@@ -34,7 +34,7 @@ export const approvalStatusLabels: Record<ApprovalStatus, string> = {
   approved: "Approved",
   rejected: "Rejected",
   executing: "Executing",
-  executed: "Executed",
+  executed: "Completed",
   expired: "Expired",
   failed: "Failed",
 };

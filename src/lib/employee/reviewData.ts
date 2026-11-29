@@ -16,6 +16,11 @@ export type AuditOutcome =
 
 export type CompanyRole = "owner" | "admin" | "operator" | "viewer" | "customer";
 
+export interface CompanyMembershipRecord {
+  companyId: string;
+  role: CompanyRole;
+}
+
 export type AuditEventKind = "project" | "task" | "approval" | "automation" | "team";
 
 interface ApprovalRow {
@@ -90,6 +95,7 @@ export interface ApprovalRecord {
   decisionLabel: string;
   decidedRecently: boolean;
   executionLabel: string;
+  executionResultLabel: string;
   failureReason: string | null;
   rawArguments: string | null;
   detailsLabel: string;
@@ -281,18 +287,25 @@ export function auditOutcomeTone(outcome: AuditOutcome) {
   return "warning" as const;
 }
 
-export async function getEmployeeCompanyRole(userId: string): Promise<CompanyRole | null> {
+export async function getEmployeeCompanyMembership(
+  userId: string
+): Promise<CompanyMembershipRecord | null> {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("company_memberships")
-    .select("role, status")
+    .select("company_id, role, status")
     .eq("user_id", userId)
     .eq("status", "active")
     .limit(1)
     .maybeSingle();
 
-  if (error || !data) return null;
-  return data.role as CompanyRole;
+  if (error || !data || !data.company_id) return null;
+  return { companyId: data.company_id, role: data.role as CompanyRole };
+}
+
+export async function getEmployeeCompanyRole(userId: string): Promise<CompanyRole | null> {
+  const membership = await getEmployeeCompanyMembership(userId);
+  return membership?.role ?? null;
 }
 
 export async function getApprovalQueue(): Promise<ApprovalRecord[]> {
@@ -350,6 +363,7 @@ export async function getApprovalQueue(): Promise<ApprovalRecord[]> {
       decisionLabel: decision,
       decidedRecently: withinDays(row.decision_at, now, 7),
       executionLabel: execution,
+      executionResultLabel: jsonLabel(row.execution_result),
       failureReason: row.failure_reason,
       rawArguments: row.raw_arguments,
       detailsLabel: jsonLabel(row.details),

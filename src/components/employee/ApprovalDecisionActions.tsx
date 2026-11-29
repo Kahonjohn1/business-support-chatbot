@@ -6,6 +6,20 @@ import { Check, LoaderCircle, X } from "lucide-react";
 
 type Decision = "approved" | "rejected";
 
+interface DecisionResponse {
+  error?: string;
+  message?: string;
+  execution?: {
+    ok: boolean;
+    executed: boolean;
+    skipped: boolean;
+    message: string;
+    approvalStatus: string;
+    verifiedStatus?: string;
+    errorCode?: string;
+  };
+}
+
 export function ApprovalDecisionActions({
   approvalId,
   approvalRef,
@@ -16,10 +30,12 @@ export function ApprovalDecisionActions({
   const router = useRouter();
   const [pending, setPending] = useState<Decision | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<string | null>(null);
 
   async function decide(decision: Decision) {
     setPending(decision);
     setError(null);
+    setResult(null);
 
     try {
       const response = await fetch("/api/approvals/decisions", {
@@ -27,13 +43,14 @@ export function ApprovalDecisionActions({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ approvalId, decision }),
       });
-      const payload = (await response.json()) as { error?: string };
+      const payload = (await response.json()) as DecisionResponse;
 
       if (!response.ok) {
         setError(payload.error ?? "The decision could not be recorded.");
         return;
       }
 
+      setResult(payload.execution?.message ?? payload.message ?? "Decision recorded.");
       router.refresh();
     } catch {
       setError("The approval service could not be reached.");
@@ -77,6 +94,11 @@ export function ApprovalDecisionActions({
       {error ? (
         <p role="alert" className="max-w-xs text-right text-[11px] text-danger">
           {error}
+        </p>
+      ) : null}
+      {result ? (
+        <p role="status" className="max-w-xs text-right text-[11px] text-muted-foreground">
+          {result}
         </p>
       ) : null}
     </div>

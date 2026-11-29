@@ -9,7 +9,6 @@ import { requirePermission } from "@/lib/employee/access";
 import {
   approvalStatusTone,
   getApprovalQueue,
-  getEmployeeCompanyRole,
   type ApprovalRecord,
 } from "@/lib/employee/reviewData";
 
@@ -19,11 +18,7 @@ export const metadata: Metadata = {
 
 export default async function ApprovalsPage() {
   const session = await requirePermission("approvals:review");
-  const [approvals, companyRole] = await Promise.all([
-    getApprovalQueue(),
-    getEmployeeCompanyRole(session.user.id),
-  ]);
-  const canDecide = companyRole === "owner" || companyRole === "admin";
+  const approvals = await getApprovalQueue();
 
   const pending = approvals.filter((approval) => approval.status === "pending");
   const decidedThisWeek = approvals.filter((approval) => approval.decidedRecently).length;
@@ -113,6 +108,7 @@ export default async function ApprovalsPage() {
                     <p>Expires {approval.expiresLabel}</p>
                     <p>Decision {approval.decisionLabel}</p>
                     <p>Execution {approval.executionLabel}</p>
+                    <p>Result {approval.executionResultLabel}</p>
                     {approval.conversationId ? <p>Conversation {approval.conversationId}</p> : null}
                     {approval.taskId ? <p>Task {approval.taskId}</p> : null}
                     {approval.failureReason ? (
@@ -138,15 +134,15 @@ export default async function ApprovalsPage() {
                 </div>
 
                 <div className="flex shrink-0 flex-col items-stretch gap-2">
-                  {approval.status === "pending" && canDecide ? (
+                  {approval.status === "pending" && approval.requestedBy !== session.user.id ? (
                     <ApprovalDecisionActions
                       approvalId={approval.id}
                       approvalRef={approval.ref}
                     />
                   ) : null}
-                  {approval.status === "pending" && !canDecide ? (
+                  {approval.status === "pending" && approval.requestedBy === session.user.id ? (
                     <p className="max-w-xs text-right text-[11px] text-muted-foreground">
-                      Decisions require a company owner or admin role.
+                      You cannot approve your own request.
                     </p>
                   ) : null}
                 </div>
@@ -166,8 +162,8 @@ export default async function ApprovalsPage() {
           <div className="flex gap-2.5">
             <MessageSquare className="mt-0.5 h-4 w-4 shrink-0 text-action-teal" aria-hidden="true" />
             <p className="text-[11px] leading-relaxed text-muted-foreground">
-              Approve and reject actions call the existing decision procedure for the selected
-              approval.
+              Approvals execute the matching task status change after a decision, then verify the
+              saved task status before marking the action completed.
             </p>
           </div>
           <div className="flex gap-2.5">
