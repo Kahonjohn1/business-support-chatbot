@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { ArrowLeft, Building2, ShieldCheck } from "lucide-react";
 import { ActivationForm } from "@/components/auth/ActivationForm";
@@ -41,6 +40,33 @@ function ActivationFormFallback() {
   );
 }
 
+function ActivationRecoveryState() {
+  return (
+    <section className="p-7 sm:p-10">
+      <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-action-teal dark:text-[#7FD9E2]">
+        Account activation
+      </p>
+      <h2 className="mt-2 text-2xl font-semibold tracking-tight">Invitation could not be confirmed</h2>
+      <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+        This invitation link is invalid, expired, or the secure activation session could not be
+        verified. Ask your Marque administrator for a new invitation if needed.
+      </p>
+      <div
+        role="alert"
+        className="mt-6 rounded-xl border border-[#F1C7C7] bg-[#FFF5F5] px-3.5 py-3 text-xs leading-relaxed text-[#8A1F1F] dark:border-[#5A2929] dark:bg-[#2A1717] dark:text-[#F5B5B5]"
+      >
+        For your security, activation is unavailable until a valid invitation session is confirmed.
+      </div>
+      <Link
+        href="/login?error=invalid_confirm_link"
+        className="mt-6 inline-flex h-11 items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-xs transition-colors hover:bg-primary-hover"
+      >
+        Go to sign in
+      </Link>
+    </section>
+  );
+}
+
 async function ActivationSessionForm({ searchParams }: ActivationPageProps) {
   await connection();
 
@@ -50,7 +76,7 @@ async function ActivationSessionForm({ searchParams }: ActivationPageProps) {
   const { data, error } = await supabase.auth.getUser();
 
   if (error || !data.user || !isEmployeeInviteUser(data.user)) {
-    redirect("/login?error=invalid_confirm_link");
+    return <ActivationRecoveryState />;
   }
 
   return (

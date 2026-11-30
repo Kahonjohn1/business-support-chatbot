@@ -29,6 +29,7 @@ test("invite-pending sessions are blocked from employee access and routed to act
   assert.match(proxySource, /pathname !== "\/auth\/activate"/);
   assert.match(proxySource, /new URL\("\/auth\/activate", request\.url\)/);
   assert.match(loginSource, /redirect\("\/auth\/activate"\)/);
+  assert.match(loginSource, /params\.error !== "invalid_confirm_link"/);
 });
 
 test("server logs redact emails, tokens, codes, and passwords", () => {
@@ -86,7 +87,10 @@ test("activation page requires a verified invitation session and exposes no sign
 
   assert.match(activationPage, /supabase\.auth\.getUser\(\)/);
   assert.match(activationPage, /isEmployeeInviteUser\(data\.user\)/);
-  assert.match(activationPage, /redirect\("\/login\?error=invalid_confirm_link"\)/);
+  assert.match(activationPage, /ActivationRecoveryState/);
+  assert.match(activationPage, /Invitation could not be confirmed/);
+  assert.match(activationPage, /\/login\?error=invalid_confirm_link/);
+  assert.doesNotMatch(activationPage, /redirect\("\/login\?error=invalid_confirm_link"\)/);
   assert.match(activationPage, /async function ActivationSessionForm/);
   assert.match(activationPage, /await connection\(\);/);
   assert.match(activationPage, /<Suspense fallback=\{<ActivationFormFallback \/>\}>/);
@@ -237,4 +241,14 @@ test("implicit invitation response is completed on the dedicated session route",
   assert.match(confirmationHelper, /history\.replaceState/);
   assert.match(confirmationHelper, /params\.get\("type"\) !== "invite"/);
   assert.match(confirmationHelper, /tokenType\?\.toLowerCase\(\) !== "bearer"/);
+});
+
+test("invalid activation confirmation does not create an invite redirect loop", async () => {
+  const activationPage = await source("../src/app/auth/activate/page.tsx");
+  const loginSource = await source("../src/app/login/page.tsx");
+
+  assert.match(activationPage, /ActivationRecoveryState/);
+  assert.doesNotMatch(activationPage, /redirect\("\/login\?error=invalid_confirm_link"\)/);
+  assert.match(loginSource, /params\.error !== "invalid_confirm_link"/);
+  assert.match(loginSource, /redirect\("\/auth\/activate"\)/);
 });

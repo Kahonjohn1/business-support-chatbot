@@ -75,9 +75,12 @@ async function LoginSessionForm({ searchParams }: LoginPageProps) {
           user_metadata: data.claims.user_metadata as Record<string, unknown> | undefined,
         })
       ) {
-        redirect("/auth/activate");
+        if (params.error !== "invalid_confirm_link") {
+          redirect("/auth/activate");
+        }
+      } else {
+        redirect(next);
       }
-      redirect(next);
     }
   } catch {
     notice = "Employee authentication is not configured for this deployment.";
