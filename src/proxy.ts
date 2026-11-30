@@ -19,6 +19,7 @@ export async function proxy(request: NextRequest) {
       isEmployeeInviteUser({
         user_metadata: claims?.user_metadata as Record<string, unknown> | undefined,
       }) &&
+      !isLoginEntry &&
       pathname !== "/auth/activate"
     ) {
       return copyAuthHeaders(response, NextResponse.redirect(new URL("/auth/activate", request.url)));

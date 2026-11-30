@@ -26,7 +26,7 @@ test("invite-pending sessions are blocked from employee access and routed to act
   const loginSource = await source("../src/app/login/page.tsx");
 
   assert.match(sessionSource, /isEmployeeInviteUser\(\{/);
-  assert.match(proxySource, /pathname !== "\/auth\/activate"/);
+  assert.match(proxySource, /!isLoginEntry &&[\s\S]*pathname !== "\/auth\/activate"/);
   assert.match(proxySource, /new URL\("\/auth\/activate", request\.url\)/);
   assert.match(loginSource, /redirect\("\/auth\/activate"\)/);
   assert.match(loginSource, /params\.error !== "invalid_confirm_link"/);
@@ -246,9 +246,22 @@ test("implicit invitation response is completed on the dedicated session route",
 test("invalid activation confirmation does not create an invite redirect loop", async () => {
   const activationPage = await source("../src/app/auth/activate/page.tsx");
   const loginSource = await source("../src/app/login/page.tsx");
+  const proxySource = await source("../src/proxy.ts");
 
   assert.match(activationPage, /ActivationRecoveryState/);
   assert.doesNotMatch(activationPage, /redirect\("\/login\?error=invalid_confirm_link"\)/);
   assert.match(loginSource, /params\.error !== "invalid_confirm_link"/);
   assert.match(loginSource, /redirect\("\/auth\/activate"\)/);
+  assert.match(proxySource, /!isLoginEntry &&[\s\S]*pathname !== "\/auth\/activate"/);
+});
+
+test("invited users can reach login while protected routes still require activation or sign-in", async () => {
+  const proxySource = await source("../src/proxy.ts");
+  const loginSource = await source("../src/app/login/page.tsx");
+
+  assert.match(proxySource, /const isLoginEntry = pathname === "\/" \|\| pathname === "\/login";/);
+  assert.match(proxySource, /!isLoginEntry &&[\s\S]*pathname !== "\/auth\/activate"/);
+  assert.match(proxySource, /isEmployeeRoute\(pathname\) && !claims\?\.sub/);
+  assert.match(proxySource, /new URL\("\/login", request\.url\)/);
+  assert.match(loginSource, /params\.error !== "invalid_confirm_link"/);
 });
