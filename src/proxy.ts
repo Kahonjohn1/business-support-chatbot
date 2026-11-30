@@ -61,6 +61,8 @@ export const config = {
     "/automations/:path*",
     "/integrations",
     "/integrations/:path*",
+    "/settings",
+    "/settings/:path*",
     "/activity",
     "/activity/:path*",
     "/admin",

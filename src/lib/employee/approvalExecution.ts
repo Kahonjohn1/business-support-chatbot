@@ -46,6 +46,7 @@ export interface ApprovalAuditInput {
   action: "permission_check" | "tool_dispatch" | "tool_execution";
   outcome: "permitted" | "denied" | "executed" | "failed";
   operation: string;
+  toolName?: string;
   details: Record<string, unknown>;
   requiredPermission?: string;
   permissionAllowed?: boolean;
@@ -176,7 +177,7 @@ export async function recordApprovalAuditEvent(
       p_action: input.action,
       p_outcome: input.outcome,
       p_request_id: input.requestId ?? null,
-      p_tool_name: "request_task_status_change",
+      p_tool_name: input.toolName ?? "request_task_status_change",
       p_operation: input.operation,
       p_permission_allowed: input.permissionAllowed ?? null,
       p_required_permission: input.requiredPermission ?? null,

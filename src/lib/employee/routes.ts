@@ -8,6 +8,7 @@ export const employeeRoutePrefixes = [
   "/approvals",
   "/automations",
   "/integrations",
+  "/settings",
   "/activity",
   "/admin",
 ] as const;

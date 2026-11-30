@@ -58,6 +58,7 @@ test("assistant registry only exposes narrow, company-scoped tools", () => {
     "get_task_details",
     "check_approvals",
     "request_task_status_change",
+    "send_email",
   ]);
 
   for (const tool of EMPLOYEE_ASSISTANT_TOOLS) {
@@ -207,6 +208,52 @@ test("approval drafts are pending, session-owned, and never apply the status cha
   assert.equal("taskId" in JSON.parse(draft.raw_arguments), true);
 });
 
+test("send_email requires employee permission and an approved request before execution", () => {
+  assert.equal(authorizeAssistantTool(context("viewer"), "send_email").ok, false);
+  assert.equal(authorizeAssistantTool(context("staff"), "send_email").ok, true);
+  assert.equal(authorizeAssistantTool(context("staff", "customer"), "send_email").ok, false);
+  assert.equal(requiresApproval("send_email"), true);
+  assert.equal(
+    assertToolExecutionAllowed(context("manager", "admin"), "send_email", "approved").ok,
+    true
+  );
+  assert.equal(
+    assertToolExecutionAllowed(context("manager", "admin"), "send_email", "pending").ok,
+    false
+  );
+});
+
+test("send_email parser accepts only plain-text draft fields bound by the server", () => {
+  const valid = parseAssistantToolArguments(
+    "send_email",
+    JSON.stringify({ to: ["client@example.com"], subject: "Rollup", body: "Hello" })
+  );
+  assert.equal(valid.ok, true);
+  if (valid.ok && valid.args.tool === "send_email") {
+    assert.deepEqual(valid.args.to, ["client@example.com"]);
+    assert.deepEqual(valid.args.cc, []);
+    assert.equal(valid.args.subject, "Rollup");
+  }
+
+  const injected = parseAssistantToolArguments(
+    "send_email",
+    JSON.stringify({ to: ["client@example.com"], subject: "Rollup\nBcc: attacker@example.com", body: "Hello" })
+  );
+  assert.equal(injected.ok, false);
+
+  const fromInjection = parseAssistantToolArguments(
+    "send_email",
+    JSON.stringify({ fromEmail: "attacker@example.com", to: ["client@example.com"], subject: "Rollup", body: "Hello" })
+  );
+  assert.equal(fromInjection.ok, false);
+
+  const hashInjection = parseAssistantToolArguments(
+    "send_email",
+    JSON.stringify({ bodySha256: "abc", to: ["client@example.com"], subject: "Rollup", body: "Hello" })
+  );
+  assert.equal(hashInjection.ok, false);
+});
+
 test("employee tool loop executes registered tools and returns a grounded final answer", async () => {
   const requests: Array<{ toolChoice: string }> = [];
   const executed: string[] = [];
@@ -283,4 +330,18 @@ test("employee tool loop returns execution errors to the model without claiming 
   assert.deepEqual(result.usedToolNames, []);
   assert.deepEqual(executed, ["delete_project"]);
   assert.deepEqual(toolResults, [JSON.stringify({ error: "Unknown tool. No tool was executed." })]);
+});
+
+test("email assistant audit metadata excludes sender and message content", async () => {
+  const source = await readFile(
+    new URL("../src/lib/employee/assistantToolRuntime.ts", import.meta.url),
+    "utf8"
+  );
+  assert.match(source, /bodySha256: sha256Text\(args\.body\)/);
+  assert.match(
+    source,
+    /toCount: args\.to\.length,\s*ccCount: args\.cc\.length,\s*bccCount: args\.bcc\.length,\s*bodySha256: sha256Text\(args\.body\)/
+  );
+  assert.doesNotMatch(source, /from: account\.email_address,\s*toCount:/);
+  assert.match(source, /access_token\|refresh_token\|code_verifier\|client_secret/);
 });

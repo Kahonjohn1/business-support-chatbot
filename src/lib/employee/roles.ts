@@ -22,6 +22,8 @@ export const rolePermissions = {
   "approvals:review": ["manager", "admin"],
   "automations:manage": ["manager", "admin"],
   "employees:invite": ["admin"],
+  "emails:send": ["staff", "manager", "admin"],
+  "emails:share": ["manager", "admin"],
 } as const satisfies Record<string, readonly EmployeeRole[]>;
 
 export type EmployeePermission = keyof typeof rolePermissions;

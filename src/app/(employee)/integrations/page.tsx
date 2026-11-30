@@ -1,18 +1,43 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import { Plug, RefreshCw, ShieldCheck } from "lucide-react";
 import { integrations } from "@/lib/employee/mockData";
+import { EmailAccountsPanel } from "@/components/employee/EmailAccountsPanel";
 import { IntegrationCard } from "@/components/employee/IntegrationCard";
 import { PageHeader } from "@/components/employee/PageHeader";
 import { PreviewButton } from "@/components/employee/PreviewButton";
 import { SectionCard } from "@/components/employee/SectionCard";
+import { getActiveCompanyId, listEmailAccounts } from "@/lib/email/accounts";
+import { isEmailProviderConfigured } from "@/lib/email/config";
+import { EMAIL_PROVIDER_ADAPTERS } from "@/lib/email/providers";
+import { EMAIL_PROVIDER_IDS } from "@/lib/email/types";
+import { requireEmployee } from "@/lib/employee/access";
+import { hasPermission } from "@/lib/employee/roles";
+import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
   title: "Integrations",
 };
 
-export default function IntegrationsPage() {
+interface IntegrationsPageProps {
+  searchParams: Promise<{ email?: string | string[] }>;
+}
+
+export default async function IntegrationsPage({ searchParams }: IntegrationsPageProps) {
+  await connection();
+  const { user } = await requireEmployee();
+  const params = await searchParams;
+  const status = typeof params.email === "string" ? params.email : undefined;
   const connectedCount = integrations.filter((item) => item.status === "Connected").length;
   const attentionCount = integrations.filter((item) => item.status === "Needs attention").length;
+  const supabase = await createClient();
+  const companyId = await getActiveCompanyId(supabase, user.id);
+  const accounts = companyId ? await listEmailAccounts(supabase, user.id, companyId) : [];
+  const providers = EMAIL_PROVIDER_IDS.map((id) => ({
+    id,
+    label: EMAIL_PROVIDER_ADAPTERS[id].label,
+    configured: isEmailProviderConfigured(id),
+  }));
 
   return (
     <div className="space-y-6">
@@ -22,6 +47,19 @@ export default function IntegrationsPage() {
         description="Preview the system map for delivery, communication, data, and AI providers used across Marque."
         actions={<PreviewButton icon={Plug}>Add integration</PreviewButton>}
       />
+
+      <SectionCard
+        title="Operational email accounts"
+        description="Connected mailboxes are available to the AI assistant for approval-gated email drafts."
+      >
+        <EmailAccountsPanel
+          accounts={accounts}
+          providers={providers}
+          canSend={hasPermission(user.role, "emails:send")}
+          canShare={hasPermission(user.role, "emails:share")}
+          status={status}
+        />
+      </SectionCard>
 
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="rounded-2xl border border-border bg-surface p-4 shadow-xs">

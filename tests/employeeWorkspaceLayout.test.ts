@@ -23,7 +23,8 @@ test("sidebar has one consolidated account menu with preserved account actions",
   assert.match(sidebarSource, /Role:/);
   assert.match(sidebarSource, /\{roleLabels\[role\]\}/);
   assert.match(sidebarSource, /Account settings/);
-  assert.match(sidebarSource, /Pending/);
+  assert.match(sidebarSource, /href="\/settings"/);
+  assert.doesNotMatch(sidebarSource, /Pending/);
   assert.match(sidebarSource, /href="\/support"/);
   assert.match(sidebarSource, /action="\/auth\/sign-out" method="post"/);
 });

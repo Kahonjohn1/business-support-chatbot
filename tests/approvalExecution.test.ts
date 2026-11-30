@@ -546,7 +546,9 @@ test("decision route uses company-scoped RPCs and audited execution", async () =
   assert.match(routeSource, /approval_company_id_for_reviewer/);
   assert.match(routeSource, /companyRoleForEmployeeRole/);
   assert.match(routeSource, /executeApprovedTaskStatusChange/);
-  assert.match(routeSource, /recordApprovalAuditEvent/);
+  assert.match(routeSource, /p_details/);
+  assert.match(routeSource, /auditEventId/);
+  assert.match(routeSource, /already_decided/);
   assert.match(routeSource, /if \(payload\.decision === "approved"\)/);
   assert.match(routeSource, /approverUserId/);
   assert.match(routeSource, /You cannot approve your own request/);
@@ -556,6 +558,7 @@ test("decision route uses company-scoped RPCs and audited execution", async () =
       routeSource.indexOf("decide_company_approval"),
     "company must be resolved before the decision is recorded"
   );
+  assert.doesNotMatch(routeSource, /recordApprovalAuditEvent/);
   assert.doesNotMatch(routeSource, /getEmployeeCompanyMembership/);
   assert.doesNotMatch(routeSource, /membership\.companyId/);
   assert.doesNotMatch(routeSource, /decide_approval/);

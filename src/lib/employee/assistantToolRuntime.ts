@@ -1,7 +1,11 @@
 import "server-only";
 
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import type { ToolExecutionResult } from "@/lib/toolCalling";
+import { getAuthorizedEmailAccount } from "@/lib/email/accounts";
+import { buildEmailApprovalRequest } from "@/lib/email/approval";
+import { sha256Text } from "@/lib/email/validation";
 import type { EmployeeSession } from "./session";
 import {
   authorizeAssistantTool,
@@ -83,6 +87,7 @@ interface AuditInput {
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const COMPANY_ID_COLUMN = "company_id";
 
 function toolSuccess(value: Record<string, unknown>): ToolExecutionResult {
   return { ok: true, content: JSON.stringify(value) };
@@ -100,6 +105,9 @@ interface FailureLike {
 
 function redactDiagnosticText(value: string): string {
   return value
+    .replace(/\b(?:bearer\s+)[^\s]+/gi, "bearer [token]")
+    .replace(/\b(access_token|refresh_token|code_verifier|client_secret|authorization_code|code)=[^\s&]+/gi, "$1=[redacted]")
+    .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[token]")
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/gi, "[uuid]")
     .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, "[email]")
     .replace(/\b\d{6,}\b/g, "[number]")
@@ -538,6 +546,116 @@ async function submitTaskStatusApproval(
   });
 }
 
+async function submitEmailApproval(
+  context: AssistantToolContext,
+  args: Extract<AssistantToolArguments, { tool: "send_email" }>
+): Promise<ToolExecutionResult> {
+  const supabase = await createClient();
+  const admin = createAdminClient();
+  let accountId = args.accountId ?? null;
+
+  if (!accountId) {
+    const selectionResult = await supabase
+      .from("email_account_selections")
+      .select("account_id")
+      .eq(COMPANY_ID_COLUMN, context.companyId)
+      .eq("user_id", context.userId)
+      .maybeSingle();
+    accountId = selectionResult.data?.account_id ?? null;
+  }
+
+  if (!accountId) {
+    return toolSuccess({
+      submitted: false,
+      companyScoped: true,
+      reason: "No connected email account is selected. Connect one in Account settings first.",
+    });
+  }
+
+  const account = await getAuthorizedEmailAccount(
+    admin,
+    context.userId,
+    context.companyId,
+    accountId
+  );
+  if (!account) {
+    return toolFailure("The email account is not authorised for this employee.");
+  }
+
+  const request = buildEmailApprovalRequest(
+    context,
+    args,
+    {
+      id: account.id,
+      provider: account.provider,
+      emailAddress: account.email_address,
+    },
+    {
+      approvalRef: `appr_${crypto.randomUUID()}`,
+      requestId: crypto.randomUUID(),
+    }
+  );
+  const insertResult = await supabase
+    .from("approvals")
+    .insert(request)
+    .select("id, approval_ref, status")
+    .single();
+  if (insertResult.error) {
+    reportFailure("send_email", "approvals_insert", insertResult.error);
+    await recordAssistantAudit(context, {
+      action: "tool_execution",
+      outcome: "failed",
+      toolName: "send_email",
+      operation: "submit_email_approval",
+      errorCode: "approval_submission_failed",
+      details: { accountId: account.id, bodySha256: sha256Text(args.body) },
+    });
+    return toolFailure("The email approval request could not be submitted.");
+  }
+
+  const approval = insertResult.data as { id: string; approval_ref: string; status: ApprovalStatus };
+  await recordAssistantAudit(context, {
+    action: "tool_execution",
+    outcome: "executed",
+    toolName: "send_email",
+    operation: "submit_email_approval",
+    permissionAllowed: true,
+    requiredPermission: "emails:send",
+    approvalId: approval.id,
+    details: {
+      approvalRef: approval.approval_ref,
+      accountId: account.id,
+      toCount: args.to.length,
+      ccCount: args.cc.length,
+      bccCount: args.bcc.length,
+      bodySha256: sha256Text(args.body),
+    },
+  });
+
+  const preview = {
+    from: account.email_address,
+    to: args.to,
+    cc: args.cc,
+    bcc: args.bcc,
+    subject: args.subject,
+    body: args.body,
+    bodySha256: sha256Text(args.body),
+    ...(args.reason ? { reason: args.reason } : {}),
+  };
+
+  return toolSuccess({
+    submitted: true,
+    executed: false,
+    requiresApproval: true,
+    approvalId: approval.id,
+    approvalRef: approval.approval_ref,
+    status: approval.status,
+    preview,
+    notice:
+      "Nothing was sent. Review the complete email preview below; a pending approval was submitted for human review.",
+  });
+}
+
 export async function executeEmployeeAssistantTool(
   context: AssistantToolContext,
   toolName: string,
@@ -583,6 +701,7 @@ export async function executeEmployeeAssistantTool(
     if (args.tool === "list_tasks") return await listTasks(context, args);
     if (args.tool === "get_task_details") return await getTaskDetails(args);
     if (args.tool === "check_approvals") return await checkApprovals(args);
+    if (args.tool === "send_email") return await submitEmailApproval(context, args);
     return await submitTaskStatusApproval(context, args);
   } catch (error) {
     reportFailure(toolName, "tool_execution", error);

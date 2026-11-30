@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowUpRight, ChevronDown, LogOut, X } from "lucide-react";
+import { ArrowUpRight, ChevronDown, LogOut, Settings, X } from "lucide-react";
 import { MarqueLogo } from "@/components/brand/MarqueLogo";
 import { getEmployeeNavGroups } from "@/lib/employee/navigation";
 import { roleLabels, type EmployeeRole } from "@/lib/employee/roles";
@@ -108,14 +108,20 @@ export function EmployeeSidebar({
             />
           </summary>
           <div className="space-y-1 border-t border-border px-2 py-2">
-            <button
-              type="button"
-              disabled
-              className="flex w-full cursor-not-allowed items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium text-muted-foreground opacity-70"
+            <Link
+              href="/settings"
+              onClick={onNavigate}
+              aria-current={pathname === "/settings" ? "page" : undefined}
+              className="flex items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium text-action-teal transition-colors hover:bg-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-primary dark:text-[#7FD9E2]"
             >
-              Account settings
-              <span className="text-[10px]">Pending</span>
-            </button>
+              <span className="flex items-center gap-2">
+                <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+                Account settings
+              </span>
+              {pathname === "/settings" ? (
+                <span className="h-1.5 w-1.5 rounded-full bg-action-teal dark:bg-[#7FD9E2]" />
+              ) : null}
+            </Link>
             <Link
               href="/support"
               onClick={onNavigate}
