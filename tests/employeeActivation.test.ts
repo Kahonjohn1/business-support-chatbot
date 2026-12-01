@@ -8,6 +8,12 @@ import {
   isMissingRpcError,
   redactForServerLog,
 } from "../src/lib/employee/invitationOnboarding.ts";
+import {
+  isSupabaseAuthUnavailableError,
+  isSupabaseConfigurationError,
+  SupabaseAuthUnavailableError,
+  SupabaseConfigurationError,
+} from "../src/lib/supabase/env.ts";
 
 async function source(relativePath: string): Promise<string> {
   return readFile(new URL(relativePath, import.meta.url), "utf8");
@@ -264,4 +270,79 @@ test("invited users can reach login while protected routes still require activat
   assert.match(proxySource, /isEmployeeRoute\(pathname\) && !claims\?\.sub/);
   assert.match(proxySource, /new URL\("\/login", request\.url\)/);
   assert.match(loginSource, /params\.error !== "invalid_confirm_link"/);
+});
+
+test("activation refreshes and verifies the session before entering the dashboard", async () => {
+  const form = await source("../src/components/auth/ActivationForm.tsx");
+  const refreshIndex = form.indexOf("refreshSession()");
+  const verifyUserIndex = form.indexOf("isEmployeeInviteUser(userData.user)");
+  const verifyClaimsIndex = form.indexOf("isEmployeeInviteUser({");
+  const redirectIndex = form.indexOf("router.replace(next)");
+
+  assert.ok(refreshIndex > 0);
+  assert.ok(verifyUserIndex > refreshIndex);
+  assert.ok(verifyClaimsIndex > verifyUserIndex);
+  assert.ok(redirectIndex > verifyClaimsIndex);
+  assert.match(form, /getClaims\(\)/);
+  assert.match(form, /subject !== userData\.user\.id/);
+  assert.match(form, /Retry secure session refresh/);
+  assert.match(form, /Sign in manually/);
+});
+
+test("failure to clear invite metadata is not reported as successful activation", async () => {
+  const apiRoute = await source("../src/app/api/employee/activate/route.ts");
+  const flagErrorIndex = apiRoute.indexOf("if (flagError) {");
+  const retryCodeIndex = apiRoute.indexOf("ACTIVATION_FLAG_FAILED", flagErrorIndex);
+  const successIndex = apiRoute.indexOf("ok: true");
+
+  assert.ok(flagErrorIndex > 0);
+  assert.ok(retryCodeIndex > flagErrorIndex);
+  assert.ok(successIndex > retryCodeIndex);
+  assert.match(apiRoute, /Retry activation safely/);
+});
+
+test("partial activation can be retried safely without weakening invitation checks", async () => {
+  const apiRoute = await source("../src/app/api/employee/activate/route.ts");
+  const form = await source("../src/components/auth/ActivationForm.tsx");
+
+  assert.match(apiRoute, /if \(membership\.status === "invited"\)/);
+  assert.match(apiRoute, /membership\.status !== "invited" && membership\.status !== "active"/);
+  assert.match(apiRoute, /isEmployeeInviteUser\(data\.user\)/);
+  assert.match(apiRoute, /createAdminClient\(\)/);
+  assert.match(form, /retryAction === "refresh"/);
+  assert.match(form, /setRetryAction\(response\.status >= 500 \? "activation" : null\)/);
+});
+
+test("next redirect control flow is not misclassified as a configuration error", async () => {
+  const loginSource = await source("../src/app/login/page.tsx");
+  const proxySource = await source("../src/proxy.ts");
+  const loginFormSource = await source("../src/components/auth/LoginForm.tsx");
+
+  const catchIndex = loginSource.indexOf("} catch (error) {");
+  const redirectIndex = loginSource.indexOf('redirect("/auth/activate")');
+
+  assert.ok(catchIndex > 0);
+  assert.ok(redirectIndex > catchIndex);
+  assert.match(loginSource, /unstable_rethrow\(error\)/);
+  assert.match(loginSource, /SupabaseAuthUnavailableError/);
+  assert.match(loginSource, /isSupabaseConfigurationError\(error\)/);
+  assert.match(proxySource, /unstable_rethrow\(error\)/);
+  assert.match(proxySource, /reason=auth_unavailable/);
+  assert.match(loginFormSource, /isSupabaseConfigurationError\(error\)/);
+  assert.match(loginFormSource, /temporarily unavailable/);
+  assert.match(loginSource, /params\.error !== "invalid_confirm_link"/);
+});
+
+test("configuration errors remain distinct from transient Supabase failures", async () => {
+  const envSource = await source("../src/lib/supabase/env.ts");
+  const configurationError = new SupabaseConfigurationError("missing configuration");
+  const transientError = new SupabaseAuthUnavailableError("unavailable", new Error("network"));
+
+  assert.equal(isSupabaseConfigurationError(configurationError), true);
+  assert.equal(isSupabaseConfigurationError(transientError), false);
+  assert.equal(isSupabaseAuthUnavailableError(transientError), true);
+  assert.equal(isSupabaseAuthUnavailableError(configurationError), false);
+  assert.match(envSource, /Invalid \$\{name\}/);
+  assert.match(envSource, /logSupabaseAuthError/);
+  assert.match(envSource, /\[url\]/);
 });

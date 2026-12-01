@@ -1,6 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { getSupabasePublicEnv } from "./env";
+import { getSupabasePublicEnv, SupabaseAuthUnavailableError } from "./env";
 
 export async function updateSession(request: NextRequest) {
   const { url, key } = getSupabasePublicEnv();
@@ -26,7 +26,10 @@ export async function updateSession(request: NextRequest) {
     },
   });
 
-  const { data } = await supabase.auth.getClaims();
+  const { data, error } = await supabase.auth.getClaims();
+  if (error) {
+    throw new SupabaseAuthUnavailableError("Supabase Auth claims are unavailable", error);
+  }
 
   return { response, claims: data?.claims ?? null };
 }

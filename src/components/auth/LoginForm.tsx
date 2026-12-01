@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Building2, LoaderCircle, Lock, ShieldCheck } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { isSupabaseConfigurationError } from "@/lib/supabase/env";
 
 interface LoginFormProps {
   next: string;
@@ -20,6 +21,7 @@ const errorMessages: Record<string, string> = {
   no_pending_invitation: "The Marque Technologies invitation is no longer pending.",
   invalid_confirm_link: "This invitation link is invalid or incomplete.",
   configuration: "Employee authentication is not configured for this deployment.",
+  auth_unavailable: "Employee authentication is temporarily unavailable. Please try again.",
 };
 
 export function LoginForm({ next, error, notice }: LoginFormProps) {
@@ -51,8 +53,12 @@ export function LoginForm({ next, error, notice }: LoginFormProps) {
 
       router.replace(next);
       router.refresh();
-    } catch {
-      setFormError("Employee authentication is not configured for this deployment.");
+    } catch (error) {
+      setFormError(
+        isSupabaseConfigurationError(error)
+          ? "Employee authentication is not configured for this deployment."
+          : "Employee authentication is temporarily unavailable. Please try again."
+      );
       setPending(false);
     }
   }

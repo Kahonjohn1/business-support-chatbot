@@ -10,6 +10,10 @@ import {
 } from "@/lib/employee/invitationOnboarding";
 import { isSameOriginRequest } from "@/lib/http/origin";
 import { createAdminClient } from "@/lib/supabase/admin";
+import {
+  isSupabaseConfigurationError,
+  logSupabaseAuthError,
+} from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
 
 interface ActivationPayload {
@@ -39,8 +43,40 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const supabase = await createClient();
-  const { data, error } = await supabase.auth.getUser();
+  let supabase;
+  try {
+    supabase = await createClient();
+  } catch (clientError) {
+    logSupabaseAuthError("activation_client", clientError);
+    return NextResponse.json(
+      {
+        error: isSupabaseConfigurationError(clientError)
+          ? "Employee activation is not configured for this deployment."
+          : "Employee activation is temporarily unavailable. Please try again.",
+        code: "ACTIVATION_CLIENT_UNAVAILABLE",
+      },
+      { status: 503 }
+    );
+  }
+
+  let userResult;
+  try {
+    userResult = await supabase.auth.getUser();
+  } catch (sessionError) {
+    logSupabaseAuthError("activation_session", sessionError);
+    return NextResponse.json(
+      {
+        error: "Employee authentication is temporarily unavailable. Please try again.",
+        code: "ACTIVATION_SESSION_UNAVAILABLE",
+      },
+      { status: 503 }
+    );
+  }
+
+  const { data, error } = userResult;
+  if (error) {
+    logSupabaseAuthError("activation_session", error);
+  }
   if (error || !data.user) {
     return NextResponse.json(
       { error: "A verified employee invitation session is required." },
@@ -60,7 +96,12 @@ export async function POST(request: NextRequest) {
   } catch (createError) {
     logInvitationError("activation_admin_client", createError);
     return NextResponse.json(
-      { error: "Employee activation is not configured for this deployment." },
+      {
+        error: isSupabaseConfigurationError(createError)
+          ? "Employee activation is not configured for this deployment."
+          : "Employee activation is temporarily unavailable. Please try again.",
+        code: "ACTIVATION_ADMIN_UNAVAILABLE",
+      },
       { status: 503 }
     );
   }
@@ -128,7 +169,18 @@ export async function POST(request: NextRequest) {
 
   if (flagError) {
     logInvitationError("activation_flag", flagError);
+    return NextResponse.json(
+      {
+        error: "Your password was set, but activation could not be finished. Retry activation safely.",
+        code: "ACTIVATION_FLAG_FAILED",
+      },
+      { status: 503 }
+    );
   }
 
-  return NextResponse.json({ ok: true, message: "Account activated." });
+  return NextResponse.json({
+    ok: true,
+    code: "ACTIVATION_COMPLETE",
+    message: "Account activated.",
+  });
 }

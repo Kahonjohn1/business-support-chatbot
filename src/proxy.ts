@@ -1,6 +1,11 @@
+import { unstable_rethrow } from "next/navigation";
 import { NextResponse, type NextRequest } from "next/server";
 import { isEmployeeInviteUser } from "@/lib/employee/invitationOnboarding";
 import { isEmployeeRoute } from "@/lib/employee/routes";
+import {
+  isSupabaseConfigurationError,
+  logSupabaseAuthError,
+} from "@/lib/supabase/env";
 import { copyAuthHeaders, updateSession } from "@/lib/supabase/proxy";
 
 export async function proxy(request: NextRequest) {
@@ -32,9 +37,15 @@ export async function proxy(request: NextRequest) {
     }
 
     return response;
-  } catch {
+  } catch (error) {
+    unstable_rethrow(error);
+    logSupabaseAuthError("proxy_session", error);
+
     if (isEmployeeRoute(pathname)) {
-      return NextResponse.redirect(new URL("/login?error=configuration", request.url));
+      const location = isSupabaseConfigurationError(error)
+        ? "/login?error=configuration"
+        : "/login?reason=auth_unavailable";
+      return NextResponse.redirect(new URL(location, request.url));
     }
     return NextResponse.next();
   }

@@ -1,13 +1,24 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useState, type FormEvent } from "react";
 import { LoaderCircle, Lock, ShieldCheck } from "lucide-react";
+import { isEmployeeInviteUser } from "@/lib/employee/invitationOnboarding";
+import { createClient } from "@/lib/supabase/client";
 
 interface ActivationFormProps {
   email: string | null;
   next: string;
 }
+
+interface ActivationResponse {
+  error?: string;
+  code?: string;
+  message?: string;
+}
+
+type RetryAction = "activation" | "refresh" | null;
 
 export function ActivationForm({ email, next }: ActivationFormProps) {
   const router = useRouter();
@@ -15,16 +26,57 @@ export function ActivationForm({ email, next }: ActivationFormProps) {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryAction, setRetryAction] = useState<RetryAction>(null);
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError(null);
+  async function refreshActivationSession(): Promise<boolean> {
+    const supabase = createClient();
+    const { data: refreshedData, error: refreshError } = await supabase.auth.refreshSession();
+    if (refreshError || !refreshedData.session) {
+      return false;
+    }
 
+    const { data: userData, error: userError } = await supabase.auth.getUser();
+    if (userError || !userData.user || isEmployeeInviteUser(userData.user)) {
+      return false;
+    }
+
+    const { data: claimsData, error: claimsError } = await supabase.auth.getClaims();
+    if (claimsError) {
+      return false;
+    }
+
+    const claims = claimsData?.claims as Record<string, unknown> | null;
+    const subject = typeof claims?.sub === "string" ? claims.sub : null;
+    if (subject !== userData.user.id) {
+      return false;
+    }
+    if (
+      isEmployeeInviteUser({
+        user_metadata: claims?.user_metadata as Record<string, unknown> | undefined,
+      })
+    ) {
+      return false;
+    }
+
+    return true;
+  }
+
+  function completeActivation() {
+    setPassword("");
+    setConfirmPassword("");
+    setRetryAction(null);
+    router.replace(next);
+    router.refresh();
+  }
+
+  async function activateAccount() {
     if (password !== confirmPassword) {
       setError("The passwords do not match.");
       return;
     }
 
+    setError(null);
+    setRetryAction(null);
     setPending(true);
 
     try {
@@ -33,22 +85,62 @@ export function ActivationForm({ email, next }: ActivationFormProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ password }),
       });
-      const payload = (await response.json()) as { error?: string; message?: string };
+      const payload = (await response.json()) as ActivationResponse;
 
       if (!response.ok) {
         setError(payload.error ?? "The account could not be activated.");
+        setRetryAction(response.status >= 500 ? "activation" : null);
+        setPending(false);
         return;
       }
 
-      setPassword("");
-      setConfirmPassword("");
-      router.replace(next);
-      router.refresh();
+      const refreshed = await refreshActivationSession();
+      if (!refreshed) {
+        setError(
+          "Your account was activated, but the secure session could not be refreshed. Retry the session refresh or sign in manually."
+        );
+        setRetryAction("refresh");
+        setPending(false);
+        return;
+      }
+
+      completeActivation();
     } catch {
-      setError("Employee activation is not configured for this deployment.");
-    } finally {
+      setError("Employee activation is temporarily unavailable. Please try again.");
+      setRetryAction("activation");
       setPending(false);
     }
+  }
+
+  async function retryActivationSession() {
+    setError(null);
+    setRetryAction(null);
+    setPending(true);
+
+    try {
+      const refreshed = await refreshActivationSession();
+      if (!refreshed) {
+        setError(
+          "The secure session could not be refreshed. Retry the session refresh or sign in manually."
+        );
+        setRetryAction("refresh");
+        setPending(false);
+        return;
+      }
+
+      completeActivation();
+    } catch {
+      setError(
+        "The secure session could not be refreshed. Retry the session refresh or sign in manually."
+      );
+      setRetryAction("refresh");
+      setPending(false);
+    }
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void activateAccount();
   }
 
   return (
@@ -66,9 +158,35 @@ export function ActivationForm({ email, next }: ActivationFormProps) {
       {error ? (
         <div
           role="alert"
-          className="mt-6 rounded-xl border border-[#F1C7C7] bg-[#FFF5F5] px-3.5 py-3 text-xs leading-relaxed text-[#8A1F1F] dark:border-[#5A2929] dark:bg-[#2A1717] dark:text-[#F5B5B5]"
+          className="mt-6 space-y-3 rounded-xl border border-[#F1C7C7] bg-[#FFF5F5] px-3.5 py-3 text-xs leading-relaxed text-[#8A1F1F] dark:border-[#5A2929] dark:bg-[#2A1717] dark:text-[#F5B5B5]"
         >
-          {error}
+          <p>{error}</p>
+          {retryAction ? (
+            <button
+              type="button"
+              onClick={
+                retryAction === "refresh" ? () => void retryActivationSession() : () => void activateAccount()
+              }
+              disabled={pending}
+              className="rounded-lg border border-[#E0A6A6] px-3 py-1.5 font-semibold disabled:opacity-60"
+            >
+              {pending
+                ? "Retrying..."
+                : retryAction === "refresh"
+                  ? "Retry secure session refresh"
+                  : "Retry activation"}
+            </button>
+          ) : null}
+          {retryAction === "refresh" ? (
+            <p>
+              <Link
+                href="/login?error=invalid_confirm_link"
+                className="font-semibold underline underline-offset-2"
+              >
+                Sign in manually
+              </Link>
+            </p>
+          ) : null}
         </div>
       ) : null}
 

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import Link from "next/link";
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 import { Suspense } from "react";
 import { ArrowLeft, Building2, Check } from "lucide-react";
 import { LoginForm } from "@/components/auth/LoginForm";
@@ -9,6 +9,11 @@ import { MarqueLogo } from "@/components/brand/MarqueLogo";
 import { ThemeToggle } from "@/components/chat/ThemeToggle";
 import { isEmployeeInviteUser } from "@/lib/employee/invitationOnboarding";
 import { safeNextPath } from "@/lib/employee/redirects";
+import {
+  isSupabaseConfigurationError,
+  logSupabaseAuthError,
+  SupabaseAuthUnavailableError,
+} from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
@@ -65,25 +70,38 @@ async function LoginSessionForm({ searchParams }: LoginPageProps) {
   if (params.reason === "authentication_required") {
     notice = "Sign in to access the Marque Technologies Workspace.";
   }
+  if (params.reason === "auth_unavailable") {
+    notice = "Employee authentication is temporarily unavailable. Please try again.";
+  }
+
+  let data: { claims?: Record<string, unknown> | null } | null = null;
 
   try {
     const supabase = await createClient();
-    const { data } = await supabase.auth.getClaims();
-    if (data?.claims?.sub) {
-      if (
-        isEmployeeInviteUser({
-          user_metadata: data.claims.user_metadata as Record<string, unknown> | undefined,
-        })
-      ) {
-        if (params.error !== "invalid_confirm_link") {
-          redirect("/auth/activate");
-        }
-      } else {
-        redirect(next);
-      }
+    const { data: claimData, error } = await supabase.auth.getClaims();
+    if (error) {
+      throw new SupabaseAuthUnavailableError("Supabase Auth claims are unavailable", error);
     }
-  } catch {
-    notice = "Employee authentication is not configured for this deployment.";
+    data = { claims: (claimData?.claims ?? null) as Record<string, unknown> | null };
+  } catch (error) {
+    unstable_rethrow(error);
+    logSupabaseAuthError("login_session_check", error);
+    notice = isSupabaseConfigurationError(error)
+      ? "Employee authentication is not configured for this deployment."
+      : "Employee authentication is temporarily unavailable. Please try again.";
+  }
+
+  if (data?.claims?.sub) {
+    const inviteUser = isEmployeeInviteUser({
+      user_metadata: data.claims.user_metadata as Record<string, unknown> | undefined,
+    });
+
+    if (inviteUser && params.error !== "invalid_confirm_link") {
+      redirect("/auth/activate");
+    }
+    if (!inviteUser) {
+      redirect(next);
+    }
   }
 
   return <LoginForm next={next} error={params.error} notice={notice} />;
