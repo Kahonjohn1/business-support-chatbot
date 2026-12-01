@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { LoaderCircle, Lock, ShieldCheck } from "lucide-react";
 import { isEmployeeInviteUser } from "@/lib/employee/invitationOnboarding";
+import { isEmployeeRole } from "@/lib/employee/roles";
 import { createClient } from "@/lib/supabase/client";
 
 interface ActivationFormProps {
@@ -18,25 +19,54 @@ interface ActivationResponse {
   message?: string;
 }
 
-type RetryAction = "activation" | "refresh" | null;
+type RetryAction = "activation" | "sign-in" | null;
 
 export function ActivationForm({ email, next }: ActivationFormProps) {
   const router = useRouter();
+  const submittingRef = useRef(false);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryAction, setRetryAction] = useState<RetryAction>(null);
 
-  async function refreshActivationSession(): Promise<boolean> {
+  async function establishFreshSession(
+    emailAddress: string,
+    passwordValue: string
+  ): Promise<boolean> {
+    const normalizedEmail = emailAddress.trim().toLowerCase();
+    if (!normalizedEmail) {
+      return false;
+    }
+
     const supabase = createClient();
-    const { data: refreshedData, error: refreshError } = await supabase.auth.refreshSession();
-    if (refreshError || !refreshedData.session) {
+    const { data: freshData, error: signInError } = await supabase.auth.signInWithPassword({
+      email: normalizedEmail,
+      password: passwordValue,
+    });
+    if (signInError || !freshData.session || !freshData.user) {
+      return false;
+    }
+    if (freshData.user.email?.toLowerCase() !== normalizedEmail) {
+      return false;
+    }
+
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    if (
+      sessionError ||
+      !sessionData.session ||
+      sessionData.session.access_token !== freshData.session.access_token
+    ) {
       return false;
     }
 
     const { data: userData, error: userError } = await supabase.auth.getUser();
-    if (userError || !userData.user || isEmployeeInviteUser(userData.user)) {
+    if (
+      userError ||
+      !userData.user ||
+      userData.user.id !== freshData.user.id ||
+      isEmployeeInviteUser(userData.user)
+    ) {
       return false;
     }
 
@@ -46,14 +76,27 @@ export function ActivationForm({ email, next }: ActivationFormProps) {
     }
 
     const claims = claimsData?.claims as Record<string, unknown> | null;
-    const subject = typeof claims?.sub === "string" ? claims.sub : null;
-    if (subject !== userData.user.id) {
+    if (claims?.sub !== userData.user.id) {
       return false;
     }
     if (
       isEmployeeInviteUser({
         user_metadata: claims?.user_metadata as Record<string, unknown> | undefined,
       })
+    ) {
+      return false;
+    }
+
+    const { data: profile, error: profileError } = await supabase
+      .from("employee_profiles")
+      .select("status, role")
+      .eq("id", userData.user.id)
+      .maybeSingle();
+    if (
+      profileError ||
+      !profile ||
+      profile.status !== "active" ||
+      !isEmployeeRole(profile.role)
     ) {
       return false;
     }
@@ -70,11 +113,15 @@ export function ActivationForm({ email, next }: ActivationFormProps) {
   }
 
   async function activateAccount() {
+    if (submittingRef.current) {
+      return;
+    }
     if (password !== confirmPassword) {
       setError("The passwords do not match.");
       return;
     }
 
+    submittingRef.current = true;
     setError(null);
     setRetryAction(null);
     setPending(true);
@@ -85,22 +132,30 @@ export function ActivationForm({ email, next }: ActivationFormProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ password }),
       });
-      const payload = (await response.json()) as ActivationResponse;
 
       if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as ActivationResponse;
         setError(payload.error ?? "The account could not be activated.");
         setRetryAction(response.status >= 500 ? "activation" : null);
         setPending(false);
+        submittingRef.current = false;
         return;
       }
 
-      const refreshed = await refreshActivationSession();
-      if (!refreshed) {
+      let signedIn = false;
+      try {
+        signedIn = email ? await establishFreshSession(email, password) : false;
+      } catch {
+        signedIn = false;
+      }
+
+      if (!signedIn) {
         setError(
-          "Your account was activated, but the secure session could not be refreshed. Retry the session refresh or sign in manually."
+          "Your account was activated, but a secure session could not be created. Sign in manually to continue."
         );
-        setRetryAction("refresh");
+        setRetryAction("sign-in");
         setPending(false);
+        submittingRef.current = false;
         return;
       }
 
@@ -109,33 +164,38 @@ export function ActivationForm({ email, next }: ActivationFormProps) {
       setError("Employee activation is temporarily unavailable. Please try again.");
       setRetryAction("activation");
       setPending(false);
+      submittingRef.current = false;
     }
   }
 
-  async function retryActivationSession() {
+  async function retryFreshSignIn() {
+    if (submittingRef.current) {
+      return;
+    }
+
+    submittingRef.current = true;
     setError(null);
     setRetryAction(null);
     setPending(true);
 
+    let signedIn = false;
     try {
-      const refreshed = await refreshActivationSession();
-      if (!refreshed) {
-        setError(
-          "The secure session could not be refreshed. Retry the session refresh or sign in manually."
-        );
-        setRetryAction("refresh");
-        setPending(false);
-        return;
-      }
-
-      completeActivation();
+      signedIn = email ? await establishFreshSession(email, password) : false;
     } catch {
-      setError(
-        "The secure session could not be refreshed. Retry the session refresh or sign in manually."
-      );
-      setRetryAction("refresh");
-      setPending(false);
+      signedIn = false;
     }
+
+    if (!signedIn) {
+      setError(
+        "A secure session could not be created. Sign in manually to continue."
+      );
+      setRetryAction("sign-in");
+      setPending(false);
+      submittingRef.current = false;
+      return;
+    }
+
+    completeActivation();
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -165,22 +225,24 @@ export function ActivationForm({ email, next }: ActivationFormProps) {
             <button
               type="button"
               onClick={
-                retryAction === "refresh" ? () => void retryActivationSession() : () => void activateAccount()
+                retryAction === "sign-in"
+                  ? () => void retryFreshSignIn()
+                  : () => void activateAccount()
               }
               disabled={pending}
               className="rounded-lg border border-[#E0A6A6] px-3 py-1.5 font-semibold disabled:opacity-60"
             >
               {pending
                 ? "Retrying..."
-                : retryAction === "refresh"
-                  ? "Retry secure session refresh"
+                : retryAction === "sign-in"
+                  ? "Retry secure sign-in"
                   : "Retry activation"}
             </button>
           ) : null}
-          {retryAction === "refresh" ? (
+          {retryAction === "sign-in" ? (
             <p>
               <Link
-                href="/login?error=invalid_confirm_link"
+                href="/login"
                 className="font-semibold underline underline-offset-2"
               >
                 Sign in manually
@@ -237,7 +299,7 @@ export function ActivationForm({ email, next }: ActivationFormProps) {
 
         <button
           type="submit"
-          disabled={pending}
+          disabled={pending || retryAction === "sign-in"}
           className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary text-sm font-semibold text-primary-foreground shadow-xs transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-70"
         >
           {pending ? (

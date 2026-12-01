@@ -272,21 +272,107 @@ test("invited users can reach login while protected routes still require activat
   assert.match(loginSource, /params\.error !== "invalid_confirm_link"/);
 });
 
-test("activation refreshes and verifies the session before entering the dashboard", async () => {
+test("successful activation establishes a fresh sign-in session before entering the dashboard", async () => {
   const form = await source("../src/components/auth/ActivationForm.tsx");
-  const refreshIndex = form.indexOf("refreshSession()");
-  const verifyUserIndex = form.indexOf("isEmployeeInviteUser(userData.user)");
-  const verifyClaimsIndex = form.indexOf("isEmployeeInviteUser({");
+  const activateBlock = form.slice(
+    form.indexOf("async function activateAccount()"),
+    form.indexOf("async function retryFreshSignIn()")
+  );
+  const activationResponseIndex = activateBlock.indexOf("if (!response.ok)");
+  const signInIndex = activateBlock.indexOf("establishFreshSession(email, password)");
+  const redirectIndex = activateBlock.indexOf("completeActivation()");
+
+  assert.ok(signInIndex > activationResponseIndex);
+  assert.ok(redirectIndex > signInIndex);
+
+  const signInBlock = form.slice(
+    form.indexOf("async function establishFreshSession("),
+    form.indexOf("function completeActivation()")
+  );
+  const signInRequestIndex = signInBlock.indexOf("signInWithPassword({");
+  const sessionIndex = signInBlock.indexOf("getSession()");
+  const verifyUserIndex = signInBlock.indexOf("isEmployeeInviteUser(userData.user)");
+  const verifyClaimsIndex = signInBlock.indexOf("isEmployeeInviteUser({");
+  const verifyProfileIndex = signInBlock.indexOf('profile.status !== "active"');
+
+  assert.ok(sessionIndex > signInRequestIndex);
+  assert.ok(verifyUserIndex > sessionIndex);
+  assert.ok(verifyClaimsIndex > verifyUserIndex);
+  assert.ok(verifyProfileIndex > verifyClaimsIndex);
+  assert.match(form, /email: normalizedEmail/);
+  assert.match(form, /password: passwordValue/);
+  assert.match(form, /getClaims\(\)/);
+  assert.match(form, /claims\?\.sub !== userData\.user\.id/);
+  assert.match(form, /Retry secure sign-in/);
+  assert.match(form, /Sign in manually/);
+  assert.doesNotMatch(form, /refreshSession\(\)/);
+});
+
+test("fresh sign-in failure is recoverable without retrying the revoked activation session", async () => {
+  const form = await source("../src/components/auth/ActivationForm.tsx");
+  const signInErrorIndex = form.indexOf(
+    "if (signInError || !freshData.session || !freshData.user)"
+  );
+  const failureNoticeIndex = form.indexOf(
+    "Your account was activated, but a secure session could not be created."
+  );
+
+  assert.ok(signInErrorIndex > 0);
+  assert.ok(failureNoticeIndex > signInErrorIndex);
+  assert.match(form, /setRetryAction\("sign-in"\)/);
+  assert.match(form, /retryAction === "sign-in"/);
+  assert.doesNotMatch(form, /retryAction === "refresh"/);
+  assert.doesNotMatch(form, /refreshSession\(\)/);
+});
+
+test("fresh session with employee_invite still true is not redirected", async () => {
+  const form = await source("../src/components/auth/ActivationForm.tsx");
+  const freshUserInviteIndex = form.indexOf("isEmployeeInviteUser(userData.user)");
+  const claimsInviteIndex = form.indexOf("isEmployeeInviteUser({", freshUserInviteIndex);
   const redirectIndex = form.indexOf("router.replace(next)");
 
-  assert.ok(refreshIndex > 0);
-  assert.ok(verifyUserIndex > refreshIndex);
-  assert.ok(verifyClaimsIndex > verifyUserIndex);
-  assert.ok(redirectIndex > verifyClaimsIndex);
-  assert.match(form, /getClaims\(\)/);
-  assert.match(form, /subject !== userData\.user\.id/);
-  assert.match(form, /Retry secure session refresh/);
-  assert.match(form, /Sign in manually/);
+  assert.ok(freshUserInviteIndex > 0);
+  assert.ok(claimsInviteIndex > freshUserInviteIndex);
+  assert.ok(redirectIndex > claimsInviteIndex);
+  assert.match(form, /userData\.user\.id !== freshData\.user\.id/);
+  assert.match(form, /freshData\.user\.email\?\.toLowerCase\(\) !== normalizedEmail/);
+});
+
+test("invalid credentials and authentication failures are handled generically", async () => {
+  const form = await source("../src/components/auth/ActivationForm.tsx");
+
+  assert.match(form, /if \(signInError \|\| !freshData\.session \|\| !freshData\.user\)/);
+  assert.match(form, /sessionError \|\|/);
+  assert.match(form, /userError \|\|/);
+  assert.match(form, /claimsError/);
+  assert.match(form, /profileError/);
+  assert.doesNotMatch(form, /console\./);
+  assert.doesNotMatch(form, /signInError\.message/);
+});
+
+test("duplicate activation submissions are prevented", async () => {
+  const form = await source("../src/components/auth/ActivationForm.tsx");
+  const guards = form.match(/if \(submittingRef\.current\)/g) ?? [];
+
+  assert.match(form, /const submittingRef = useRef\(false\)/);
+  assert.ok(guards.length >= 2);
+  assert.match(form, /disabled=\{pending \|\| retryAction === "sign-in"\}/);
+});
+
+test("fresh sign-in session persistence is verified before redirect", async () => {
+  const form = await source("../src/components/auth/ActivationForm.tsx");
+  const clientSource = await source("../src/lib/supabase/client.ts");
+
+  assert.match(form, /const supabase = createClient\(\)/);
+  assert.match(form, /await supabase\.auth\.signInWithPassword/);
+  assert.match(
+    form,
+    /sessionData\.session\.access_token !== freshData\.session\.access_token/
+  );
+  assert.match(clientSource, /createBrowserClient\(url, key/);
+  assert.match(clientSource, /detectSessionInUrl/);
+  assert.doesNotMatch(form, /localStorage/);
+  assert.doesNotMatch(form, /service_role/);
 });
 
 test("failure to clear invite metadata is not reported as successful activation", async () => {
@@ -309,7 +395,7 @@ test("partial activation can be retried safely without weakening invitation chec
   assert.match(apiRoute, /membership\.status !== "invited" && membership\.status !== "active"/);
   assert.match(apiRoute, /isEmployeeInviteUser\(data\.user\)/);
   assert.match(apiRoute, /createAdminClient\(\)/);
-  assert.match(form, /retryAction === "refresh"/);
+  assert.match(form, /retryAction === "sign-in"/);
   assert.match(form, /setRetryAction\(response\.status >= 500 \? "activation" : null\)/);
 });
 
