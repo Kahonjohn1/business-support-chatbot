@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import {
   approvalStatusLabels,
   projectStatusLabels,
+  resolveApprovalStatus,
   taskPriorityLabels,
   taskStatusLabels,
   type ApprovalStatus,
@@ -50,6 +51,7 @@ interface ApprovalRow {
   tool_name: string;
   status: ApprovalStatus;
   created_at: string;
+  expires_at: string;
 }
 
 type AuditOutcome =
@@ -246,7 +248,7 @@ export async function getEmployeeCompanyData(): Promise<EmployeeCompanyData> {
     .order("updated_at", { ascending: false });
   const approvalResult = await supabase
     .from("approvals")
-    .select("id, approval_ref, summary, tool_name, status, created_at")
+    .select("id, approval_ref, summary, tool_name, status, created_at, expires_at")
     .order("created_at", { ascending: false })
     .limit(100);
   const auditResult = await supabase
@@ -359,15 +361,18 @@ export async function getEmployeeCompanyData(): Promise<EmployeeCompanyData> {
     };
   });
 
-  const approvals: EmployeeApproval[] = approvalRows.map((row) => ({
-    id: row.approval_ref || row.id,
-    title: row.summary,
-    type: titleCase(row.tool_name),
-    submitted: relativeTime(row.created_at, now),
-    status: row.status,
-    statusLabel: approvalStatusLabels[row.status] ?? titleCase(row.status),
-    detail: titleCase(row.tool_name),
-  }));
+  const approvals: EmployeeApproval[] = approvalRows.map((row) => {
+    const status = resolveApprovalStatus(row.status, row.expires_at, now);
+    return {
+      id: row.approval_ref || row.id,
+      title: row.summary,
+      type: titleCase(row.tool_name),
+      submitted: relativeTime(row.created_at, now),
+      status,
+      statusLabel: approvalStatusLabels[status] ?? titleCase(status),
+      detail: titleCase(row.tool_name),
+    };
+  });
 
   const activities: EmployeeActivity[] = auditRows.map((row) => ({
     id: row.id,

@@ -354,8 +354,8 @@ test("approved task status change begins, applies, verifies, completes, and audi
   assert.equal(auditDetails.approvalOwnerId, REQUESTER_ID);
 });
 
-test("rejected and pending approvals never execute", async () => {
-  for (const status of ["rejected", "pending"] as const) {
+test("rejected, pending, and expired approvals never execute", async () => {
+  for (const status of ["rejected", "pending", "expired"] as const) {
     const { client, calls } = makeClient();
     const result = await executeApprovedTaskStatusChange(
       client,
@@ -376,6 +376,33 @@ test("rejected and pending approvals never execute", async () => {
     );
     assert.equal(calls.audits[0].p_outcome, "denied");
   }
+});
+
+test("an approved approval past expires_at never executes", async () => {
+  const { client, calls } = makeClient();
+  const result = await executeApprovedTaskStatusChange(
+    client,
+    context(),
+    approvalRow({
+      status: "approved",
+      expires_at: new Date(Date.now() - 1_000).toISOString(),
+    })
+  );
+
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 409);
+  assert.equal(result.errorCode, "approval_expired");
+  assert.equal(result.executed, false);
+  assert.deepEqual(calls.taskUpdates, []);
+  assert.equal(
+    calls.rpc.some((call) => call.name === "begin_company_approval_execution"),
+    false
+  );
+  assert.equal(
+    calls.rpc.some((call) => call.name === "complete_company_approval_execution"),
+    false
+  );
+  assert.equal(calls.audits.at(-1)?.p_error_code, "approval_expired");
 });
 
 test("concurrent duplicate attempts apply the status change only once", async () => {

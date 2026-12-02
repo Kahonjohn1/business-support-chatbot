@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import {
   approvalStatusLabels,
+  resolveApprovalStatus,
   type ApprovalStatus,
 } from "./operationalTypes";
 
@@ -342,6 +343,7 @@ export async function getApprovalQueue(): Promise<ApprovalRecord[]> {
       row.execution_completed_at || row.execution_started_at
         ? `${formatDateTime(row.execution_started_at)} → ${formatDateTime(row.execution_completed_at)}`
         : "—";
+    const status = resolveApprovalStatus(row.status, row.expires_at, now);
 
     return {
       id: row.id,
@@ -349,8 +351,8 @@ export async function getApprovalQueue(): Promise<ApprovalRecord[]> {
       requestId: row.request_id,
       summary: row.summary,
       toolName: titleCase(row.tool_name),
-      status: row.status,
-      statusLabel: approvalStatusLabels[row.status] ?? titleCase(row.status),
+      status,
+      statusLabel: approvalStatusLabels[status] ?? titleCase(status),
       createdAt: row.created_at,
       createdLabel: formatDateTime(row.created_at),
       ageDays: ageInDays(row.created_at, now),

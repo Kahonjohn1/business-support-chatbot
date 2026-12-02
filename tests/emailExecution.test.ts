@@ -275,6 +275,43 @@ test("approved email send executes once through a confirmed provider response", 
   assert.equal(executionResult.bodySha256, sha256Text("Hello"));
 });
 
+test("an approved email approval past expires_at is never sent", async () => {
+  const { sessionClient, adminClient, calls } = makeClients();
+  const result = await executeApprovedEmailSend(sessionClient, adminClient, context(), {
+    ...approvalRow(),
+    expires_at: new Date(Date.now() - 1_000).toISOString(),
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 409);
+  assert.equal(result.approvalStatus, "expired");
+  assert.equal(result.errorCode, "approval_expired");
+  assert.equal(result.executed, false);
+  assert.deepEqual(calls.inserts, []);
+  assert.equal(
+    calls.rpc.some((call) => call.name === "begin_company_approval_execution"),
+    false
+  );
+});
+
+test("pending, rejected, and expired email approvals are never sent", async () => {
+  for (const status of ["pending", "rejected", "expired"] as const) {
+    const { sessionClient, adminClient, calls } = makeClients();
+    const result = await executeApprovedEmailSend(sessionClient, adminClient, context(), {
+      ...approvalRow(),
+      status,
+    });
+
+    assert.equal(result.ok, false);
+    assert.equal(result.executed, false);
+    assert.deepEqual(calls.inserts, []);
+    assert.equal(
+      calls.rpc.some((call) => call.name === "begin_company_approval_execution"),
+      false
+    );
+  }
+});
+
 test("uncertain provider response is recorded and never retried", async () => {
   const { sessionClient, adminClient, calls } = makeClients();
   let fetchCalls = 0;

@@ -39,6 +39,26 @@ export const approvalStatusLabels: Record<ApprovalStatus, string> = {
   failed: "Failed",
 };
 
+/**
+ * Resolves the status to present for an approval at read time.
+ *
+ * A stored `pending` approval that has reached its expiry instant is presented
+ * as `expired` even when no scheduled process has persisted that transition
+ * yet. The stored status is never changed here; this is presentation-only.
+ */
+export function resolveApprovalStatus(
+  status: ApprovalStatus,
+  expiresAt: string | null | undefined,
+  now: number = Date.now()
+): ApprovalStatus {
+  if (status !== "pending" || !expiresAt) return status;
+
+  const expiry = Date.parse(expiresAt);
+  if (!Number.isFinite(expiry)) return status;
+
+  return expiry <= now ? "expired" : status;
+}
+
 export interface EmployeeProject {
   id: string;
   code: string;

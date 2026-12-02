@@ -19,6 +19,7 @@ import {
 import {
   approvalStatusLabels,
   projectStatusLabels,
+  resolveApprovalStatus,
   taskPriorityLabels,
   taskStatusLabels,
   type ApprovalStatus,
@@ -179,14 +180,15 @@ function taskPayload(row: TaskRow, projectName?: string) {
   };
 }
 
-function approvalPayload(row: ApprovalRow) {
+function approvalPayload(row: ApprovalRow, now: number = Date.now()) {
+  const status = resolveApprovalStatus(row.status, row.expires_at, now);
   return {
     id: row.id,
     ref: row.approval_ref,
     toolName: row.tool_name,
     summary: row.summary,
-    status: row.status,
-    statusLabel: approvalStatusLabels[row.status] ?? titleCase(row.status),
+    status,
+    statusLabel: approvalStatusLabels[status] ?? titleCase(status),
     requestedBy: row.requested_by,
     decisionBy: row.decision_by,
     decisionAt: row.decision_at,
@@ -445,12 +447,14 @@ async function checkApprovals(
   args: Extract<AssistantToolArguments, { tool: "check_approvals" }>
 ): Promise<ToolExecutionResult> {
   const supabase = await createClient();
+  const now = Date.now();
+  const needsEffectiveFilter = args.status === "pending" || args.status === "expired";
   let query = supabase
     .from("approvals")
     .select("id, approval_ref, tool_name, summary, status, requested_by, decision_by, decision_at, task_id, execution_started_at, execution_completed_at, execution_result, failure_reason, created_at, expires_at, details")
     .order("created_at", { ascending: false })
-    .limit(args.limit);
-  if (args.status) query = query.eq("status", args.status);
+    .limit(needsEffectiveFilter ? Math.min(args.limit * 10, 500) : args.limit);
+  if (args.status && !needsEffectiveFilter) query = query.eq("status", args.status);
   if (args.approvalId) query = query.eq("id", args.approvalId);
 
   const { data, error } = await query;
@@ -460,10 +464,15 @@ async function checkApprovals(
   }
 
   const rows = (data ?? []) as ApprovalRow[];
+  const approvals = rows
+    .map((row) => approvalPayload(row, now))
+    .filter((approval) => !args.status || approval.status === args.status)
+    .slice(0, args.limit);
+
   return toolSuccess({
     companyScoped: true,
-    count: rows.length,
-    approvals: rows.map(approvalPayload),
+    count: approvals.length,
+    approvals,
   });
 }
 
