@@ -31,10 +31,11 @@ test("sidebar has one consolidated account menu with preserved account actions",
 
 test("topbar keeps theme and notifications without duplicating account identity", () => {
   const themeIndex = topbarSource.indexOf("<ThemeToggle />");
-  const notificationIndex = topbarSource.indexOf('aria-label="Notifications, 3 preview alerts"');
+  const notificationIndex = topbarSource.indexOf("<EmployeeNotificationsBell />");
 
   assert.ok(themeIndex >= 0);
   assert.ok(notificationIndex > themeIndex);
+  assert.doesNotMatch(topbarSource, /preview alerts/);
   assert.doesNotMatch(topbarSource, /user\.name/);
   assert.doesNotMatch(topbarSource, /user\.email/);
   assert.doesNotMatch(topbarSource, /roleLabels/);

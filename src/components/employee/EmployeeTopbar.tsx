@@ -1,7 +1,8 @@
 "use client";
 
-import { Bell, Menu, Search } from "lucide-react";
+import { Menu, Search } from "lucide-react";
 import { ThemeToggle } from "@/components/chat/ThemeToggle";
+import { EmployeeNotificationsBell } from "./EmployeeNotificationsBell";
 
 interface EmployeeTopbarProps {
   onMenuOpen: () => void;
@@ -41,17 +42,7 @@ export function EmployeeTopbar({ onMenuOpen }: EmployeeTopbarProps) {
 
       <div className="ml-auto flex items-center gap-2 md:ml-0">
         <ThemeToggle />
-        <button
-          type="button"
-          className="relative inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-          aria-label="Notifications, 3 preview alerts"
-          title="Notifications"
-        >
-          <Bell className="h-4.5 w-4.5" aria-hidden="true" />
-          <span className="absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[9px] font-bold text-white">
-            3
-          </span>
-        </button>
+        <EmployeeNotificationsBell />
       </div>
     </header>
   );
