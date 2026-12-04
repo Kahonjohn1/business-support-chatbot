@@ -19,6 +19,11 @@ import {
   getAssistantToolContext,
 } from "@/lib/employee/assistantToolRuntime";
 import type { AssistantChatMessage } from "@/lib/employee/assistantTools";
+import {
+  canSubmitAiTaskCreationRequest,
+  parsePreparedAiTaskDraft,
+  type PreparedAiTaskDraft,
+} from "@/lib/employee/taskCreationContracts";
 
 const MAX_ASSISTANT_BODY_BYTES = 64 * 1024;
 
@@ -100,16 +105,36 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    let preparedTaskDraft: PreparedAiTaskDraft | null = null;
     const answer = await generateEmployeeAssistantAnswer(
       parsed.messages,
-      (toolName, rawArguments) =>
-        executeEmployeeAssistantTool(context, toolName, rawArguments),
+      async (toolName, rawArguments) => {
+        const result = await executeEmployeeAssistantTool(context, toolName, rawArguments);
+        if (result.ok && toolName === "prepare_task_draft") {
+          let draftValue: unknown;
+          try {
+            draftValue = JSON.parse(result.content);
+          } catch {
+            console.error("[employee_assistant] prepared task draft response was invalid JSON");
+            return { ok: false, error: "The saved task draft could not be verified." };
+          }
+          const prepared = parsePreparedAiTaskDraft(draftValue);
+          if (!prepared.ok) {
+            console.error("[employee_assistant] prepared task draft response failed validation");
+            return { ok: false, error: "The saved task draft could not be verified." };
+          }
+          preparedTaskDraft = prepared.value;
+        }
+        return result;
+      },
       request.signal
     );
 
     return NextResponse.json({
       message: answer.content,
       usedTools: answer.usedToolNames,
+      preparedTaskDraft,
+      canSubmitTaskDraft: canSubmitAiTaskCreationRequest(context.role),
     });
   } catch (error) {
     if (error instanceof AssistantConfigError) {

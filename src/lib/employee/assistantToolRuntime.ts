@@ -6,6 +6,7 @@ import type { ToolExecutionResult } from "@/lib/toolCalling";
 import { getAuthorizedEmailAccount } from "@/lib/email/accounts";
 import { buildEmailApprovalRequest } from "@/lib/email/approval";
 import { sha256Text } from "@/lib/email/validation";
+import { hasPermission } from "@/lib/employee/roles";
 import type { EmployeeSession } from "./session";
 import {
   authorizeAssistantTool,
@@ -27,6 +28,14 @@ import {
   type TaskPriority,
   type TaskStatus,
 } from "./operationalTypes";
+import {
+  parsePreparedAiTaskDraft,
+  parseTaskDraftInput,
+} from "@/lib/employee/taskCreationContracts";
+import {
+  parsePersistedAiTaskCreationOutcome,
+  resolveAiTaskCreationApprovalStatus,
+} from "@/lib/employee/aiTaskCreationExecution";
 
 interface ProjectRow {
   id: string;
@@ -90,8 +99,16 @@ interface AuditInput {
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const COMPANY_ID_COLUMN = "company_id";
 
-function toolSuccess(value: Record<string, unknown>): ToolExecutionResult {
-  return { ok: true, content: JSON.stringify(value) };
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function toolSuccess(value: object): ToolExecutionResult {
+  const content = JSON.stringify(value);
+  if (typeof content !== "string") {
+    return { ok: false, error: "The tool response could not be serialized." };
+  }
+  return { ok: true, content };
 }
 
 function toolFailure(error: string): ToolExecutionResult {
@@ -181,7 +198,16 @@ function taskPayload(row: TaskRow, projectName?: string) {
 }
 
 function approvalPayload(row: ApprovalRow, now: number = Date.now()) {
-  const status = resolveApprovalStatus(row.status, row.expires_at, now);
+  const status =
+    row.tool_name === "request_task_creation"
+      ? resolveAiTaskCreationApprovalStatus(row.status, row.expires_at, row.task_id, now)
+      : resolveApprovalStatus(row.status, row.expires_at, now);
+  const taskCreationOutcome =
+    row.tool_name === "request_task_creation"
+      ? parsePersistedAiTaskCreationOutcome(row.status, row.task_id, row.execution_result)
+      : null;
+  const verifiedTaskId =
+    taskCreationOutcome?.verified === true ? taskCreationOutcome.taskId : null;
   return {
     id: row.id,
     ref: row.approval_ref,
@@ -192,10 +218,11 @@ function approvalPayload(row: ApprovalRow, now: number = Date.now()) {
     requestedBy: row.requested_by,
     decisionBy: row.decision_by,
     decisionAt: row.decision_at,
-    taskId: row.task_id,
+    taskId: row.tool_name === "request_task_creation" ? verifiedTaskId : row.task_id,
     executionStartedAt: row.execution_started_at,
     executionCompletedAt: row.execution_completed_at,
-    executionResult: row.execution_result,
+    executionResult:
+      row.tool_name === "request_task_creation" ? taskCreationOutcome : row.execution_result,
     failureReason: row.failure_reason,
     createdAt: row.created_at,
     expiresAt: row.expires_at,
@@ -444,6 +471,7 @@ async function getTaskDetails(
 }
 
 async function checkApprovals(
+  context: AssistantToolContext,
   args: Extract<AssistantToolArguments, { tool: "check_approvals" }>
 ): Promise<ToolExecutionResult> {
   const supabase = await createClient();
@@ -454,6 +482,9 @@ async function checkApprovals(
     .select("id, approval_ref, tool_name, summary, status, requested_by, decision_by, decision_at, task_id, execution_started_at, execution_completed_at, execution_result, failure_reason, created_at, expires_at, details")
     .order("created_at", { ascending: false })
     .limit(needsEffectiveFilter ? Math.min(args.limit * 10, 500) : args.limit);
+  if (!hasPermission(context.role, "approvals:review")) {
+    query = query.eq("user_id", context.userId);
+  }
   if (args.status && !needsEffectiveFilter) query = query.eq("status", args.status);
   if (args.approvalId) query = query.eq("id", args.approvalId);
 
@@ -553,6 +584,145 @@ async function submitTaskStatusApproval(
     notice:
       "The status change was not applied. A pending approval was submitted for human review.",
   });
+}
+
+async function prepareAiTaskDraft(
+  context: AssistantToolContext,
+  args: Extract<AssistantToolArguments, { tool: "prepare_task_draft" }>
+): Promise<ToolExecutionResult> {
+  const supabase = await createClient();
+  const projectResult = await supabase
+    .from("projects")
+    .select("id, name, project_code, status")
+    .eq("id", args.projectId)
+    .maybeSingle();
+  if (projectResult.error) {
+    reportFailure("prepare_task_draft", "project_access_check", projectResult.error);
+    return toolFailure("The project could not be verified.");
+  }
+  if (!projectResult.data || projectResult.data.status !== "active") {
+    return toolFailure("Choose an active project authorised for Marque Technologies.");
+  }
+
+  const assigneeResult = await supabase
+    .from("employee_profiles")
+    .select("id, full_name")
+    .eq("status", "active")
+    .limit(500);
+  if (assigneeResult.error) {
+    reportFailure("prepare_task_draft", "assignee_lookup", assigneeResult.error);
+    return toolFailure("Active employee assignments could not be verified.");
+  }
+
+  const matchingAssignees = ((assigneeResult.data ?? []) as Array<{
+    id: string;
+    full_name: string | null;
+  }>).filter(
+    (employee) => employee.full_name?.trim().toLowerCase() === args.assigneeName.toLowerCase()
+  );
+  if (matchingAssignees.length === 0) {
+    return toolFailure("No active employee matched that full name. Check the name and try again.");
+  }
+  if (matchingAssignees.length > 1) {
+    return toolFailure("More than one active employee has that name. Provide a distinguishing full name.");
+  }
+
+  const assignee = matchingAssignees[0];
+  const assignmentCheck =
+    assignee.id === context.userId
+      ? await supabase.rpc("is_active_marque_employee", { p_user_id: assignee.id })
+      : await supabase.rpc("can_assign_task_to", { p_assignee_user_id: assignee.id });
+  if (assignmentCheck.error) {
+    reportFailure("prepare_task_draft", "assignee_access_check", assignmentCheck.error);
+    return toolFailure("The selected employee's assignment eligibility could not be verified.");
+  }
+  if (assignmentCheck.data !== true) {
+    return toolFailure("Choose an active employee who is eligible for task assignment.");
+  }
+
+  let workflowId = args.workflowId;
+  if (!workflowId) {
+    const workflowResult = await supabase.rpc("create_ai_task_creation_workflow");
+    if (workflowResult.error) {
+      reportFailure("prepare_task_draft", "create_workflow", workflowResult.error);
+      return toolFailure("A task draft workflow could not be started.");
+    }
+    if (typeof workflowResult.data !== "string" || !UUID_PATTERN.test(workflowResult.data)) {
+      return toolFailure("The task draft workflow returned an invalid reference.");
+    }
+    workflowId = workflowResult.data;
+  }
+
+  const draftResult = await supabase.rpc("save_ai_task_creation_draft", {
+    p_workflow_id: workflowId,
+    p_project_id: args.projectId,
+    p_title: args.title,
+    p_assignee_id: assignee.id,
+    p_priority: args.priority,
+    p_description: args.description,
+    p_due_date: args.dueDate,
+  });
+  if (draftResult.error) {
+    reportFailure("prepare_task_draft", "save_draft", draftResult.error);
+    return toolFailure("The task draft could not be saved. Check the project and assignee, then try again.");
+  }
+
+  const row: unknown = draftResult.data;
+  if (
+    !isRecord(row) ||
+    typeof row.id !== "string" ||
+    typeof row.workflow_id !== "string" ||
+    row.workflow_id !== workflowId ||
+    typeof row.snapshot_version !== "number" ||
+    !Number.isSafeInteger(row.snapshot_version) ||
+    typeof row.snapshot_hash !== "string" ||
+    !/^[0-9a-f]{64}$/i.test(row.snapshot_hash)
+  ) {
+    return toolFailure("The saved task draft could not be verified.");
+  }
+
+  const draft = parseTaskDraftInput({
+    projectId: row.project_id,
+    title: row.title,
+    description: row.description,
+    assigneeId: row.assignee_id,
+    priority: row.priority,
+    dueDate: row.due_date,
+  });
+  if (!draft.ok) {
+    return toolFailure("The saved task draft contains invalid task details.");
+  }
+
+  const prepared = parsePreparedAiTaskDraft({
+    workflowId,
+    draftId: row.id,
+    snapshotVersion: row.snapshot_version,
+    snapshotHash: row.snapshot_hash,
+    projectName: projectResult.data.name,
+    projectCode: projectResult.data.project_code,
+    assigneeName: matchingAssignees[0].full_name?.trim() || "Marque employee",
+    draft: draft.value,
+  });
+  if (!prepared.ok) {
+    return toolFailure("The saved task draft could not be verified.");
+  }
+
+  await recordAssistantAudit(context, {
+    action: "tool_execution",
+    outcome: "executed",
+    toolName: "prepare_task_draft",
+    operation: "save_ai_task_creation_draft",
+    permissionAllowed: true,
+    requiredPermission: "workspace:view",
+    details: {
+      workflowId: prepared.value.workflowId,
+      draftId: prepared.value.draftId,
+      snapshotVersion: prepared.value.snapshotVersion,
+      snapshotHash: prepared.value.snapshotHash,
+    },
+  });
+
+  return toolSuccess(prepared.value);
 }
 
 async function submitEmailApproval(
@@ -709,7 +879,8 @@ export async function executeEmployeeAssistantTool(
     if (args.tool === "get_project_details") return await getProjectDetails(args);
     if (args.tool === "list_tasks") return await listTasks(context, args);
     if (args.tool === "get_task_details") return await getTaskDetails(args);
-    if (args.tool === "check_approvals") return await checkApprovals(args);
+    if (args.tool === "check_approvals") return await checkApprovals(context, args);
+    if (args.tool === "prepare_task_draft") return await prepareAiTaskDraft(context, args);
     if (args.tool === "send_email") return await submitEmailApproval(context, args);
     return await submitTaskStatusApproval(context, args);
   } catch (error) {

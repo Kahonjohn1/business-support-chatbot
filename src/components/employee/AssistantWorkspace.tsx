@@ -17,6 +17,10 @@ import {
 import { MAX_MESSAGES, MAX_MESSAGE_CHARS } from "@/lib/chatLimits";
 import { AssistantMessageContent } from "./AssistantMessageContent";
 import { Avatar } from "./Avatar";
+import {
+  parsePreparedAiTaskDraft,
+  type PreparedAiTaskDraft,
+} from "@/lib/employee/taskCreationContracts";
 
 interface ChatMessage {
   id: string;
@@ -38,6 +42,11 @@ const SHORTCUTS = [
     title: "Manage tasks",
     prompt: "Which tasks need attention?",
     icon: ListTodo,
+  },
+  {
+    title: "Draft a task",
+    prompt: "Help me prepare a task draft. Ask me for any missing details.",
+    icon: ClipboardCheck,
   },
   {
     title: "Draft an email",
@@ -77,6 +86,10 @@ export function AssistantWorkspace({ userName }: AssistantWorkspaceProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [preparedTaskDraft, setPreparedTaskDraft] = useState<PreparedAiTaskDraft | null>(null);
+  const [canSubmitTaskDraft, setCanSubmitTaskDraft] = useState(false);
+  const [submittingTaskDraft, setSubmittingTaskDraft] = useState(false);
+  const [taskApprovalRef, setTaskApprovalRef] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -128,6 +141,19 @@ export function AssistantWorkspace({ userName }: AssistantWorkspaceProps) {
           ? payload.usedTools.filter((tool): tool is string => typeof tool === "string")
           : [];
 
+      if ("preparedTaskDraft" in payload && payload.preparedTaskDraft !== null) {
+        const prepared = parsePreparedAiTaskDraft(payload.preparedTaskDraft);
+        if (!prepared.ok) throw new Error("The prepared task draft could not be verified.");
+        setPreparedTaskDraft(prepared.value);
+        setTaskApprovalRef(null);
+      }
+      if (
+        "canSubmitTaskDraft" in payload &&
+        typeof payload.canSubmitTaskDraft === "boolean"
+      ) {
+        setCanSubmitTaskDraft(payload.canSubmitTaskDraft);
+      }
+
       setMessages((current) => [
         ...current,
         { id: messageId(), role: "assistant", content: answer },
@@ -137,6 +163,41 @@ export function AssistantWorkspace({ userName }: AssistantWorkspaceProps) {
       setError(caught instanceof Error ? caught.message : "The assistant request failed.");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function submitPreparedTaskDraft() {
+    if (!preparedTaskDraft || !canSubmitTaskDraft || submittingTaskDraft || taskApprovalRef) return;
+
+    setSubmittingTaskDraft(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/employee/assistant/task-drafts/submit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workflowId: preparedTaskDraft.workflowId,
+          draftId: preparedTaskDraft.draftId,
+          snapshotVersion: preparedTaskDraft.snapshotVersion,
+          snapshotHash: preparedTaskDraft.snapshotHash,
+        }),
+      });
+      const payload = (await response.json().catch(() => null)) as unknown;
+      if (!response.ok) throw new Error(errorText(payload));
+      if (
+        typeof payload !== "object" ||
+        payload === null ||
+        !("approvalRef" in payload) ||
+        typeof payload.approvalRef !== "string" ||
+        !payload.approvalRef.trim()
+      ) {
+        throw new Error("The approval submission could not be verified.");
+      }
+      setTaskApprovalRef(payload.approvalRef);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "The task draft could not be submitted.");
+    } finally {
+      setSubmittingTaskDraft(false);
     }
   }
 
@@ -307,6 +368,59 @@ export function AssistantWorkspace({ userName }: AssistantWorkspaceProps) {
           );
         })}
 
+        {preparedTaskDraft ? (
+          <section
+            className="mx-auto w-full max-w-3xl rounded-xl border border-action-teal/40 bg-selected-teal/20 p-4"
+            aria-label="Prepared task draft"
+          >
+            <div className="flex items-start gap-2.5">
+              <ClipboardCheck className="mt-0.5 h-4 w-4 shrink-0 text-action-teal" aria-hidden="true" />
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-foreground">Review task draft</p>
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  {preparedTaskDraft.projectCode} · {preparedTaskDraft.projectName}
+                </p>
+                <p className="mt-2 text-sm font-semibold text-foreground">
+                  {preparedTaskDraft.draft.title}
+                </p>
+                {preparedTaskDraft.draft.description ? (
+                  <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
+                    {preparedTaskDraft.draft.description}
+                  </p>
+                ) : null}
+                <div className="mt-3 grid gap-1 text-[11px] text-muted-foreground sm:grid-cols-2">
+                  <p>Assigned to {preparedTaskDraft.assigneeName}</p>
+                  <p>Priority: {preparedTaskDraft.draft.priority}</p>
+                  <p>Deadline: {preparedTaskDraft.draft.dueDate ?? "None"}</p>
+                </div>
+                {taskApprovalRef ? (
+                  <p className="mt-3 text-xs font-medium text-action-teal" role="status">
+                    Submitted for approval · {taskApprovalRef}. No task has been created.
+                  </p>
+                ) : canSubmitTaskDraft ? (
+                  <button
+                    type="button"
+                    onClick={() => void submitPreparedTaskDraft()}
+                    disabled={submittingTaskDraft}
+                    className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {submittingTaskDraft ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    Confirm and submit for approval
+                  </button>
+                ) : (
+                  <p className="mt-3 text-[11px] text-muted-foreground">
+                    Your role can prepare task drafts but cannot submit them for approval.
+                  </p>
+                )}
+              </div>
+            </div>
+          </section>
+        ) : null}
+
         {loading ? (
           <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
             <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -345,7 +459,7 @@ export function AssistantWorkspace({ userName }: AssistantWorkspaceProps) {
             value={input}
             onChange={(event) => setInput(event.target.value)}
             maxLength={MAX_MESSAGE_CHARS}
-            placeholder="Ask a question or draft an email..."
+            placeholder="Ask a question, draft an email, or prepare a task..."
             className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
             aria-label="Assistant message"
           />

@@ -14,6 +14,10 @@ import {
   type AssistantToolContext,
 } from "../src/lib/employee/assistantTools.ts";
 import {
+  parseAiTaskCreationSubmissionConfirmation,
+  parsePreparedAiTaskDraft,
+} from "../src/lib/employee/taskCreationContracts.ts";
+import {
   runEmployeeToolLoop,
   type AssistantToolLoopMessage,
 } from "../src/lib/employee/assistantToolLoop.ts";
@@ -57,6 +61,7 @@ test("assistant registry only exposes narrow, company-scoped tools", () => {
     "list_tasks",
     "get_task_details",
     "check_approvals",
+    "prepare_task_draft",
     "request_task_status_change",
     "send_email",
   ]);
@@ -76,8 +81,10 @@ test("assistant registry only exposes narrow, company-scoped tools", () => {
 
 test("tool authorization follows employee and company permissions", () => {
   assert.equal(authorizeAssistantTool(context("viewer"), "search_projects").ok, true);
+  assert.equal(authorizeAssistantTool(context("viewer"), "prepare_task_draft").ok, true);
   assert.equal(authorizeAssistantTool(context("staff"), "list_tasks").ok, true);
-  assert.equal(authorizeAssistantTool(context("staff"), "check_approvals").ok, false);
+  assert.equal(authorizeAssistantTool(context("staff"), "check_approvals").ok, true);
+  assert.equal(authorizeAssistantTool(context("viewer"), "check_approvals").ok, true);
   assert.equal(authorizeAssistantTool(context("manager"), "check_approvals").ok, true);
   assert.equal(authorizeAssistantTool(context("manager", "viewer"), "check_approvals").ok, true);
 
@@ -98,6 +105,109 @@ test("tool authorization follows employee and company permissions", () => {
     true
   );
   assert.equal(authorizeAssistantTool(context("admin", "customer"), "delete_project").ok, false);
+});
+
+test("task draft preparation validates business fields and rejects identity or approval fields", () => {
+  const parsed = parseAssistantToolArguments(
+    "prepare_task_draft",
+    JSON.stringify({
+      projectId: PROJECT_ID,
+      title: "  Prepare delivery timeline ",
+      assigneeName: "  Alex Employee  ",
+      priority: "high",
+      dueDate: "2026-12-01",
+    })
+  );
+  assert.equal(parsed.ok, true);
+  if (parsed.ok && parsed.args.tool === "prepare_task_draft") {
+    assert.equal(parsed.args.title, "Prepare delivery timeline");
+    assert.equal(parsed.args.assigneeName, "Alex Employee");
+    assert.equal(parsed.args.description, "");
+    assert.equal(parsed.args.dueDate, "2026-12-01");
+  }
+
+  for (const invalid of [
+    { projectId: "bad", title: "Task title", assigneeName: "Alex", priority: "low" },
+    { projectId: PROJECT_ID, title: "ab", assigneeName: "Alex", priority: "low" },
+    { projectId: PROJECT_ID, title: "Task title", assigneeName: "Alex", priority: "urgent" },
+    {
+      projectId: PROJECT_ID,
+      title: "Task title",
+      assigneeName: "Alex",
+      priority: "low",
+      dueDate: "2026-02-30",
+    },
+    {
+      projectId: PROJECT_ID,
+      title: "Task title",
+      assigneeName: "Alex",
+      priority: "low",
+      companyId: OTHER_COMPANY_ID,
+    },
+    {
+      projectId: PROJECT_ID,
+      title: "Task title",
+      assigneeName: "Alex",
+      priority: "low",
+      requesterUserId: USER_ID,
+    },
+  ]) {
+    assert.equal(parseAssistantToolArguments("prepare_task_draft", JSON.stringify(invalid)).ok, false);
+  }
+  assert.equal(requiresApproval("prepare_task_draft"), false);
+});
+
+test("task draft confirmation is bound to the exact canonical version and hash", () => {
+  const draft = {
+    projectId: PROJECT_ID,
+    title: "Prepare delivery timeline",
+    description: "Share a draft.",
+    assigneeId: USER_ID,
+    priority: "high",
+    dueDate: "2026-12-01",
+  };
+  const prepared = parsePreparedAiTaskDraft({
+    workflowId: TASK_ID,
+    draftId: PROJECT_ID,
+    snapshotVersion: 2,
+    snapshotHash: "a".repeat(64),
+    projectName: "Delivery",
+    projectCode: "PRJ-104",
+    assigneeName: "Alex Employee",
+    draft,
+  });
+  assert.equal(prepared.ok, true);
+  assert.equal(
+    parsePreparedAiTaskDraft({
+      workflowId: TASK_ID,
+      draftId: PROJECT_ID,
+      snapshotVersion: 2,
+      snapshotHash: "bad",
+      projectName: "Delivery",
+      projectCode: "PRJ-104",
+      assigneeName: "Alex Employee",
+      draft,
+    }).ok,
+    false
+  );
+
+  const confirmation = parseAiTaskCreationSubmissionConfirmation({
+    workflowId: TASK_ID,
+    draftId: PROJECT_ID,
+    snapshotVersion: 2,
+    snapshotHash: "a".repeat(64),
+  });
+  assert.equal(confirmation.ok, true);
+  assert.equal(
+    parseAiTaskCreationSubmissionConfirmation({
+      workflowId: TASK_ID,
+      draftId: PROJECT_ID,
+      snapshotVersion: 2,
+      snapshotHash: "a".repeat(64),
+      companyId: OTHER_COMPANY_ID,
+    }).ok,
+    false
+  );
 });
 
 test("approval-required tools need an approved request before execution", () => {

@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { executeApprovedTaskStatusChange, type ApprovalExecutionRow } from "@/lib/employee/approvalExecution";
+import { executeApprovedAiTaskCreation } from "@/lib/employee/aiTaskCreationExecution";
 import { companyRoleForEmployeeRole } from "@/lib/employee/companyInvitations";
 import { hasPermission } from "@/lib/employee/roles";
 import { getEmployeeSession } from "@/lib/employee/session";
@@ -85,6 +86,27 @@ export async function POST(request: NextRequest) {
 
   if (decision.error) {
     const message = decision.error.message.toLowerCase();
+    if (payload.decision === "approved" && message.includes("not reviewable")) {
+      const currentApproval = await supabase
+        .from("approvals")
+        .select("tool_name, status")
+        .eq("id", payload.approvalId)
+        .maybeSingle();
+      if (
+        !currentApproval.error &&
+        currentApproval.data?.tool_name === "request_task_creation" &&
+        currentApproval.data.status === "executed"
+      ) {
+        const execution = await executeApprovedAiTaskCreation(supabase, payload.approvalId);
+        return NextResponse.json({
+          ok: true,
+          replayed: true,
+          message: execution.message,
+          execution,
+          executionAuditEventId: execution.auditEventId ?? null,
+        });
+      }
+    }
     if (message.includes("self approval") || message.includes("requester cannot")) {
       return NextResponse.json({ error: "You cannot approve your own request" }, { status: 403 });
     }
@@ -102,12 +124,18 @@ export async function POST(request: NextRequest) {
 
   const decisionResult = decision.data as DecisionRpcResult | null;
   const approval = decisionResult?.approval ?? null;
+  const replayedAiTaskExecution = Boolean(
+    decisionResult?.status === "already_decided" &&
+      payload.decision === "approved" &&
+      approval?.tool_name === "request_task_creation" &&
+      approval.status === "executed"
+  );
   if (
     !decisionResult ||
     !["decided", "already_decided"].includes(decisionResult.status) ||
     decisionResult.decision !== payload.decision ||
     !approval?.id ||
-    approval.status !== payload.decision
+    (approval.status !== payload.decision && !replayedAiTaskExecution)
   ) {
     return NextResponse.json({ error: "Approval request is no longer pending" }, { status: 409 });
   }
@@ -129,7 +157,11 @@ export async function POST(request: NextRequest) {
     auditEventId: decisionResult.auditEventId ?? null,
   };
 
-  if (decisionResult.status === "already_decided") {
+  const isAiTaskCreationApproval = approval.tool_name === "request_task_creation";
+  if (
+    decisionResult.status === "already_decided" &&
+    !(isAiTaskCreationApproval && payload.decision === "approved")
+  ) {
     return NextResponse.json(response);
   }
 
@@ -141,6 +173,11 @@ export async function POST(request: NextRequest) {
       });
       response.execution = execution;
       response.message = emailExecutionDecisionMessage(execution);
+    } else if (approval.tool_name === "request_task_creation") {
+      const execution = await executeApprovedAiTaskCreation(supabase, approval.id);
+      response.execution = execution;
+      response.executionAuditEventId = execution.auditEventId ?? null;
+      response.message = execution.message;
     } else {
       const execution = await executeApprovedTaskStatusChange(supabase, context, {
         ...approval,
