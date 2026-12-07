@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Link2, Loader2, Mail, ShieldCheck, Trash2 } from "lucide-react";
+import { Check, Link2, Loader2, ShieldCheck, Trash2 } from "lucide-react";
+import { EmailProviderIcon } from "@/components/email/EmailProviderIcon";
 import type { EmailAccountView } from "@/lib/email/accounts";
 import type { EmailProviderId } from "@/lib/email/types";
 
@@ -134,7 +135,10 @@ export function EmailAccountsPanel({
             <div key={provider.id} className="rounded-2xl border border-border bg-background p-4">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Mail className="h-4 w-4 text-action-teal" aria-hidden="true" />
+                  <EmailProviderIcon
+                    provider={provider.id}
+                    className="h-5 w-5 shrink-0"
+                  />
                   <p className="text-sm font-semibold text-foreground">{provider.label}</p>
                 </div>
                 <span
@@ -180,7 +184,13 @@ export function EmailAccountsPanel({
               className="flex flex-col gap-3 rounded-xl border border-border bg-background px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
             >
               <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-foreground">{account.emailAddress}</p>
+                <div className="flex items-center gap-2">
+                  <EmailProviderIcon
+                    provider={account.provider}
+                    className="h-5 w-5 shrink-0"
+                  />
+                  <p className="truncate text-sm font-medium text-foreground">{account.emailAddress}</p>
+                </div>
                 <p className="mt-0.5 text-[11px] text-muted-foreground">
                   {account.providerLabel} · {account.scope === "shared" ? "Shared mailbox" : "Personal mailbox"} ·{" "}
                   {statusLabel(account.status)}
