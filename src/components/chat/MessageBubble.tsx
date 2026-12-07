@@ -1,6 +1,7 @@
 import React, { useMemo } from "react";
 import { ChatMessage } from "@/types/chat";
 import { AttachmentChip } from "./AttachmentChip";
+import { SupportMessageContent } from "./SupportMessageContent";
 
 interface MessageBubbleProps {
   message: ChatMessage;
@@ -10,12 +11,10 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
   const isUser = message.role === "user";
   const attachments = message.attachments ?? [];
   const hasContent = message.content.trim().length > 0;
-  // Only well-formed source metadata is rendered; anything else is ignored.
   const sources = useMemo(
     () => (message.sources ?? []).filter((source) => source.id && source.title),
     [message.sources]
   );
-
   const formattedTime = useMemo(() => {
     try {
       const date = new Date(message.createdAt);
@@ -29,9 +28,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
 
   return (
     <div
-      className={`flex flex-col my-2 sm:my-3 ${
-        isUser ? "items-end" : "items-start"
-      }`}
+      className={`flex flex-col my-2 sm:my-3 ${isUser ? "items-end" : "items-start"}`}
     >
       {/* Bubble Metadata */}
       <div className="flex items-center gap-1.5 mb-1 px-1 text-[11px] text-muted-foreground">
@@ -49,22 +46,22 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
       {/* Bubble Content */}
       {hasContent && (
         <div
-          className={`relative max-w-[85%] sm:max-w-[75%] md:max-w-[70%] px-4 sm:px-4.5 py-3 rounded-2xl text-sm leading-relaxed shadow-xs ${
-            isUser
-              ? "bg-primary text-primary-foreground rounded-tr-xs"
-              : "bg-surface text-foreground border border-border rounded-tl-xs"
-          }`}
+          className={`relative max-w-[85%] sm:max-w-[75%] md:max-w-[70%] px-4 sm:px-4.5 py-3 rounded-2xl text-sm leading-relaxed shadow-xs ${isUser
+            ? "bg-primary text-primary-foreground rounded-tr-xs"
+            : "bg-surface text-foreground border border-border rounded-tl-xs"
+            }`}
         >
-          <p className="whitespace-pre-wrap break-words">{message.content}</p>
+          {isUser ? (
+            <p className="whitespace-pre-wrap break-words">{message.content}</p>
+          ) : (
+            <SupportMessageContent value={message.content} />
+          )}
         </div>
       )}
 
       {/* Attachments */}
       {attachments.length > 0 && (
-        <ul
-          className="mt-1.5 flex flex-wrap gap-2 max-w-[85%] sm:max-w-[75%] md:max-w-[70%]"
-          aria-label="Attached files"
-        >
+        <ul className="mt-1.5 flex flex-wrap gap-2 max-w-[85%] sm:max-w-[75%] md:max-w-[70%]" aria-label="Attached files">
           {attachments.map((attachment) => (
             <li key={attachment.id}>
               <AttachmentChip attachment={attachment} />
@@ -73,31 +70,22 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({ message }) => {
         </ul>
       )}
 
-      {/* Documents consulted for this answer */}
+      {/* Sources */}
       {!isUser && sources.length > 0 && (
         <div className="mt-1.5 max-w-[85%] sm:max-w-[75%] md:max-w-[70%]">
-          <p className="text-[11px] font-medium text-muted-foreground">
-            Sources consulted
-          </p>
-          <ul
-            className="mt-0.5 space-y-0.5 text-[11px] text-muted-foreground"
-            aria-label="Sources consulted"
-          >
+          <p className="text-[11px] font-medium text-muted-foreground">Sources consulted</p>
+          <ul className="mt-0.5 space-y-0.5 text-[11px] text-muted-foreground" aria-label="Sources consulted">
             {sources.map((source) => (
               <li key={source.id}>
-                <span className="font-medium text-foreground">
-                  {source.title}
-                </span>
-                {source.section && (
-                  <span> — {source.section}</span>
-                )}
+                <span className="font-medium text-foreground">{source.title}</span>
+                {source.section && <span> — {source.section}</span>}
               </li>
             ))}
           </ul>
         </div>
       )}
 
-      {/* The approved documents do not cover the requested detail */}
+      {/* Insufficient evidence */}
       {!isUser && message.insufficientEvidence && (
         <p className="mt-1 px-1 text-[11px] italic text-muted-foreground">
           The approved knowledge base does not specify this detail.
