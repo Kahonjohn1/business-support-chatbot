@@ -29,6 +29,27 @@ import {
   type TaskStatus,
 } from "./operationalTypes";
 import {
+  confirmAiProjectCreation,
+  type AiProjectCreationOperations,
+} from "@/lib/employee/aiProjectCreation";
+import {
+  parseAiProjectCreationClaim,
+  parseAiProjectCreationExecution,
+  parseAiProjectCreationReclaim,
+  parsePreparedAiProjectDraft,
+  type AiProjectCreationConfirmation,
+  type AiProjectRecord,
+} from "@/lib/employee/aiProjectCreationContracts";
+import {
+  classifyProjectRpcError,
+  PROJECT_VERIFICATION_ERROR,
+  type ProjectRpcFailure,
+} from "@/lib/employee/projectRpcError";
+import {
+  parseCreateProjectPayload,
+  suggestProjectCode,
+} from "@/lib/employee/projectTaskInput";
+import {
   parsePreparedAiTaskDraft,
   parseTaskDraftInput,
 } from "@/lib/employee/taskCreationContracts";
@@ -725,6 +746,218 @@ async function prepareAiTaskDraft(
   return toolSuccess(prepared.value);
 }
 
+async function prepareAiProjectDraft(
+  context: AssistantToolContext,
+  args: Extract<AssistantToolArguments, { tool: "prepare_project_draft" }>
+): Promise<ToolExecutionResult> {
+  const parsedInput = parseCreateProjectPayload({
+    name: args.name,
+    projectCode: suggestProjectCode(args.name),
+    summary: args.summary,
+    status: args.status,
+  });
+  if (!parsedInput.ok) return toolFailure(parsedInput.error);
+
+  const supabase = await createClient();
+  const result = await supabase.rpc("prepare_ai_project_creation_draft", {
+    p_name: parsedInput.value.name,
+    p_project_code: parsedInput.value.projectCode,
+    p_summary: parsedInput.value.summary,
+    p_status: parsedInput.value.status,
+  });
+  if (result.error) {
+    reportFailure("prepare_project_draft", "save_project_draft", result.error);
+    await recordAssistantAudit(context, {
+      action: "tool_execution",
+      outcome: "failed",
+      toolName: "prepare_project_draft",
+      operation: "prepare_ai_project_creation_draft",
+      permissionAllowed: true,
+      requiredPermission: "projects:create",
+      errorCode: "project_draft_save_failed",
+    });
+    return toolFailure("The project draft could not be saved. Check the project details and try again.");
+  }
+
+  const prepared = parsePreparedAiProjectDraft(result.data);
+  if (!prepared) {
+    return toolFailure("The saved project draft could not be verified.");
+  }
+  await recordAssistantAudit(context, {
+    action: "tool_execution",
+    outcome: "executed",
+    toolName: "prepare_project_draft",
+    operation: "prepare_ai_project_creation_draft",
+    permissionAllowed: true,
+    requiredPermission: "projects:create",
+    details: {
+      draftId: prepared.draftId,
+      projectCode: prepared.draft.projectCode,
+      snapshotHash: prepared.snapshotHash,
+    },
+  });
+  return toolSuccess(prepared);
+}
+
+function mapProjectRpcError(
+  httpStatus: number | undefined,
+  error: { message?: unknown; code?: unknown } | null
+): ProjectRpcFailure {
+  return classifyProjectRpcError(httpStatus, error);
+}
+
+function projectRecordFromRow(value: unknown): AiProjectRecord | null {
+  if (!isRecord(value)) return null;
+  if (
+    typeof value.id !== "string" ||
+    typeof value.project_code !== "string" ||
+    typeof value.name !== "string" ||
+    typeof value.progress_notes !== "string" ||
+    typeof value.status !== "string" ||
+    !["planned", "active", "blocked", "completed"].includes(value.status)
+  ) {
+    return null;
+  }
+  return {
+    id: value.id,
+    projectCode: value.project_code,
+    name: value.name,
+    summary: value.progress_notes,
+    status: value.status as AiProjectRecord["status"],
+  };
+}
+
+export async function confirmAiProjectDraft(
+  context: AssistantToolContext,
+  confirmation: AiProjectCreationConfirmation
+): Promise<Awaited<ReturnType<typeof confirmAiProjectCreation>>> {
+  const supabase = await createClient();
+  const operations: AiProjectCreationOperations = {
+    async claim(input) {
+      const { data, error, status } = await supabase.rpc("claim_ai_project_creation_draft", {
+        p_draft_id: input.draftId,
+        p_snapshot_hash: input.snapshotHash,
+      });
+      if (error) return mapProjectRpcError(status, error);
+      const claim = parseAiProjectCreationClaim(data);
+      return claim
+        ? { ok: true, claim }
+        : {
+            ok: false,
+            kind: "uncertain",
+            status: 503,
+            error: "The project draft confirmation could not be verified.",
+          };
+    },
+    async reclaim(draft, staleClaimToken) {
+      const { data, error, status } = await supabase.rpc("reclaim_ai_project_creation_draft", {
+        p_draft_id: draft.draftId,
+        p_snapshot_hash: draft.snapshotHash,
+        p_stale_claim_token: staleClaimToken,
+      });
+      if (error) {
+        reportFailure("confirm_project_draft", "reclaim_project_draft", error);
+        return mapProjectRpcError(status, error);
+      }
+      const claimToken = parseAiProjectCreationReclaim(data);
+      if (!claimToken) {
+        return {
+          ok: false,
+          kind: "uncertain",
+          status: 503,
+          error: "The project draft could not be recovered.",
+        };
+      }
+      return { ok: true, claimToken };
+    },
+    async findProject(draft, projectId) {
+      let query = supabase
+        .from("projects")
+        .select("id, project_code, name, status, progress_notes, user_id, created_by")
+        .eq("user_id", context.userId)
+        .eq("created_by", context.userId)
+        .eq("project_code", draft.draft.projectCode);
+      if (projectId) query = query.eq("id", projectId);
+
+      const { data, error, status } = await query.maybeSingle();
+      if (error) {
+        reportFailure("confirm_project_draft", "verify_project", error);
+        return mapProjectRpcError(status, error);
+      }
+      if (!data) return { ok: true, project: null };
+      const project = projectRecordFromRow(data);
+      return project
+        ? { ok: true, project }
+        : {
+            ok: false,
+            kind: "uncertain",
+            status: 503,
+            error: PROJECT_VERIFICATION_ERROR,
+          };
+    },
+    async createProject(draft, claimToken) {
+      const { data, error, status } = await supabase.rpc("execute_ai_project_creation_draft", {
+        p_draft_id: draft.draftId,
+        p_snapshot_hash: draft.snapshotHash,
+        p_claim_token: claimToken,
+      });
+      if (error) {
+        reportFailure("confirm_project_draft", "execute_project_draft", error);
+        return mapProjectRpcError(status, error);
+      }
+      const execution = parseAiProjectCreationExecution(data);
+      if (!execution) {
+        return {
+          ok: false,
+          kind: "uncertain",
+          status: 503,
+          error: "The saved project could not be verified.",
+        };
+      }
+      return { ok: true, data: execution };
+    },
+    async complete(draft, projectId) {
+      const { data, error } = await supabase.rpc("complete_ai_project_creation_draft", {
+        p_draft_id: draft.draftId,
+        p_snapshot_hash: draft.snapshotHash,
+        p_project_id: projectId,
+      });
+      if (error) {
+        reportFailure("confirm_project_draft", "complete_project_draft", error);
+        return false;
+      }
+      return data === true;
+    },
+    async release(draft, claimToken) {
+      const { data, error } = await supabase.rpc("release_ai_project_creation_draft", {
+        p_draft_id: draft.draftId,
+        p_snapshot_hash: draft.snapshotHash,
+        p_claim_token: claimToken,
+      });
+      if (error) reportFailure("confirm_project_draft", "release_project_draft", error);
+      return !error && data === true;
+    },
+    async audit(draft, project, replayed) {
+      await recordAssistantAudit(context, {
+        action: "tool_execution",
+        outcome: "executed",
+        toolName: "prepare_project_draft",
+        operation: "create_marque_project",
+        permissionAllowed: true,
+        requiredPermission: "projects:create",
+        details: {
+          draftId: draft.draftId,
+          projectId: project.id,
+          projectCode: project.projectCode,
+          replayed,
+        },
+      });
+    },
+  };
+
+  return confirmAiProjectCreation(context, confirmation, operations);
+}
+
 async function submitEmailApproval(
   context: AssistantToolContext,
   args: Extract<AssistantToolArguments, { tool: "send_email" }>
@@ -881,6 +1114,7 @@ export async function executeEmployeeAssistantTool(
     if (args.tool === "get_task_details") return await getTaskDetails(args);
     if (args.tool === "check_approvals") return await checkApprovals(context, args);
     if (args.tool === "prepare_task_draft") return await prepareAiTaskDraft(context, args);
+    if (args.tool === "prepare_project_draft") return await prepareAiProjectDraft(context, args);
     if (args.tool === "send_email") return await submitEmailApproval(context, args);
     return await submitTaskStatusApproval(context, args);
   } catch (error) {

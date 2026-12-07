@@ -8,6 +8,9 @@
     "start": "next start",
     "lint": "eslint",
     "test": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./tests/loader.mjs \"tests/*.test.ts\"",
+    "postgres:integration:setup": "node scripts/postgres-integration/setup.mjs",
+    "test:integration:postgres": "node --test --test-concurrency=1 --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./tests/loader.mjs \"tests/integration/*.postgres.test.ts\"",
+    "postgres:integration": "npm run postgres:integration:setup && npm run test:integration:postgres",
     "eval:retrieval": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./tests/loader.mjs \"tests/knowledgeEval.test.ts\"",
     "eval:retrieval:record": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./tests/loader.mjs tests/knowledgeEvalBaseline.ts"
   },
@@ -23,10 +26,12 @@
   "devDependencies": {
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^20",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.4.0",
+    "pg": "^8.23.1",
     "tailwindcss": "^4",
     "typescript": "^5"
   }

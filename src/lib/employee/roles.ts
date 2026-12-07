@@ -20,6 +20,7 @@ export const rolePermissions = {
   "workspace:view": ["viewer", "staff", "manager", "admin"],
   "tasks:manage": ["staff", "manager", "admin"],
   "approvals:review": ["manager", "admin"],
+  "projects:create": ["manager", "admin"],
   "automations:manage": ["manager", "admin"],
   "employees:invite": ["admin"],
   "emails:send": ["staff", "manager", "admin"],

@@ -1,12 +1,13 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { assertMarqueAdministrator } from "@/lib/employee/companyInvitations";
+import { hasPermission } from "@/lib/employee/roles";
 import {
   createTaskCode,
   type CreateProjectInput,
   type CreateTaskInput,
 } from "@/lib/employee/projectTaskInput";
 import type { EmployeeRole } from "@/lib/employee/roles";
-import type { TaskStatus } from "@/lib/employee/operationalTypes";
+import type { ProjectStatus, TaskStatus } from "@/lib/employee/operationalTypes";
 
 export interface ManagementContext {
   sessionClient: SupabaseClient;
@@ -81,7 +82,7 @@ function rpcFailure(label: string, error: DbError | null | undefined): Failure {
 }
 
 async function assertManager(context: ManagementContext): Promise<Failure | null> {
-  if (context.actorRole !== "manager" && context.actorRole !== "admin") {
+  if (!hasPermission(context.actorRole, "projects:create")) {
     return failure(403, "Manager or administrator access is required.");
   }
 
@@ -126,7 +127,15 @@ export async function getTaskAssigneeOptions(
 export async function createMarqueProject(
   context: ManagementContext,
   input: CreateProjectInput
-): Promise<ManagementResult<{ id: string }>> {
+): Promise<
+  ManagementResult<{
+    id: string;
+    projectCode: string;
+    name: string;
+    summary: string;
+    status: ProjectStatus;
+  }>
+> {
   const denied = await assertManager(context);
   if (denied) return denied;
 
@@ -140,13 +149,31 @@ export async function createMarqueProject(
       user_id: context.actorId,
       created_by: context.actorId,
     })
-    .select("id")
+    .select("id, project_code, name, status, progress_notes")
     .maybeSingle();
 
   if (error) return writeFailure("project", error);
-  if (!data?.id) return failure(502, "The project could not be saved. Please try again.");
+  if (
+    !data ||
+    typeof data.id !== "string" ||
+    typeof data.project_code !== "string" ||
+    typeof data.name !== "string" ||
+    typeof data.progress_notes !== "string" ||
+    typeof data.status !== "string"
+  ) {
+    return failure(502, "The saved project could not be verified. Please try again.");
+  }
 
-  return { ok: true, data: { id: data.id } };
+  return {
+    ok: true,
+    data: {
+      id: data.id,
+      projectCode: data.project_code,
+      name: data.name,
+      summary: data.progress_notes,
+      status: data.status as ProjectStatus,
+    },
+  };
 }
 
 export async function createMarqueTask(

@@ -62,6 +62,7 @@ test("assistant registry only exposes narrow, company-scoped tools", () => {
     "get_task_details",
     "check_approvals",
     "prepare_task_draft",
+    "prepare_project_draft",
     "request_task_status_change",
     "send_email",
   ]);
@@ -105,6 +106,60 @@ test("tool authorization follows employee and company permissions", () => {
     true
   );
   assert.equal(authorizeAssistantTool(context("admin", "customer"), "delete_project").ok, false);
+  assert.equal(authorizeAssistantTool(context("manager", "admin"), "prepare_project_draft").ok, true);
+  assert.equal(authorizeAssistantTool(context("admin", "owner"), "prepare_project_draft").ok, true);
+  assert.equal(authorizeAssistantTool(context("staff", "admin"), "prepare_project_draft").ok, false);
+  assert.equal(authorizeAssistantTool(context("viewer", "admin"), "prepare_project_draft").ok, false);
+  assert.equal(authorizeAssistantTool(context("manager", "operator"), "prepare_project_draft").ok, false);
+  assert.equal(
+    authorizeAssistantTool(
+      { ...context("manager", "admin"), companyId: OTHER_COMPANY_ID },
+      "prepare_project_draft"
+    ).ok,
+    false
+  );
+});
+
+test("project draft arguments use only existing project fields and default status safely", () => {
+  const parsed = parseAssistantToolArguments(
+    "prepare_project_draft",
+    JSON.stringify({
+      name: "  Marque Website Improvement ",
+      summary: "Improve performance and mobile usability.",
+    })
+  );
+  assert.deepEqual(parsed, {
+    ok: true,
+    args: {
+      tool: "prepare_project_draft",
+      name: "Marque Website Improvement",
+      summary: "Improve performance and mobile usability.",
+      status: "planned",
+    },
+  });
+  assert.equal(
+    parseAssistantToolArguments(
+      "prepare_project_draft",
+      JSON.stringify({
+        name: "Marque Website Improvement",
+        summary: "Website improvements",
+        status: "active",
+      })
+    ).ok,
+    true
+  );
+  for (const invalid of [
+    {},
+    { name: "ab" },
+    { name: "Valid project", priority: "high" },
+    { name: "Valid project", companyId: OTHER_COMPANY_ID },
+    { name: "Valid project", status: "unknown" },
+    { name: "Valid project", summary: "x".repeat(2001) },
+  ]) {
+    assert.equal(parseAssistantToolArguments("prepare_project_draft", JSON.stringify(invalid)).ok, false);
+  }
+  assert.equal(requiresApproval("prepare_project_draft"), false);
+  assert.equal(parseAssistantToolArguments("create_project", "{}").ok, false);
 });
 
 test("task draft preparation validates business fields and rejects identity or approval fields", () => {

@@ -8,8 +8,16 @@ import {
   resolveMaxOutputTokens,
   supportsToolCalling,
 } from "@/lib/groqConfig";
-import { resolveFallbackModel, runWithModelFallback } from "@/lib/groqFallback";
+import {
+  isRecoverableProviderError,
+  resolveFallbackModel,
+  runWithModelFallback,
+} from "@/lib/groqFallback";
 import type { ToolExecutionResult } from "@/lib/toolCalling";
+import {
+  createAssistantToolRetryGuard,
+  restrictAssistantToolsToReadOnly,
+} from "./assistantRetryPolicy";
 import {
   ASSISTANT_TOOL_USE_INSTRUCTION,
   EMPLOYEE_ASSISTANT_SYSTEM_INSTRUCTION,
@@ -88,7 +96,8 @@ function parseProviderResponse(value: unknown): { content: string | null; toolCa
 export async function generateEmployeeAssistantAnswer(
   messages: AssistantChatMessage[],
   executeTool: (toolName: string, rawArguments: string) => Promise<ToolExecutionResult>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options: { readOnlyRetry?: boolean } = {}
 ): Promise<AssistantAnswerResult> {
   const apiKey = process.env.GROQ_API_KEY?.trim();
   if (!apiKey) {
@@ -102,11 +111,19 @@ export async function generateEmployeeAssistantAnswer(
 
   const fallbackModel = resolveFallbackModel(primaryModel, process.env.GROQ_FALLBACK_MODEL);
   const maxOutputTokens = resolveMaxOutputTokens(process.env.GROQ_MAX_OUTPUT_TOKENS || MAX_OUTPUT_TOKENS);
+  const readOnlyRetry = options.readOnlyRetry === true;
+  const retryInstruction = readOnlyRetry
+    ? "\n\nSAFE RECOVERY RETRY: This attempt is read-only. Do not create task or project drafts, create projects, submit approvals, request task changes, or submit email requests. The previous attempt may already have completed an action even if its response was lost. Never claim that it did or did not happen. Direct the employee to check the relevant draft, project list, or approvals before initiating an action again."
+    : "";
   const requestOptions = buildRequestOptions(
-    `${EMPLOYEE_ASSISTANT_SYSTEM_INSTRUCTION}\n${ASSISTANT_TOOL_USE_INSTRUCTION}`,
+    `${EMPLOYEE_ASSISTANT_SYSTEM_INSTRUCTION}\n${ASSISTANT_TOOL_USE_INSTRUCTION}${retryInstruction}`,
     signal,
     maxOutputTokens
   );
+  const availableTools = readOnlyRetry
+    ? restrictAssistantToolsToReadOnly(EMPLOYEE_ASSISTANT_TOOLS)
+    : EMPLOYEE_ASSISTANT_TOOLS;
+  const toolRetryGuard = createAssistantToolRetryGuard(executeTool, readOnlyRetry);
   const timeoutSignal = AbortSignal.any([
     signal ?? new AbortController().signal,
     AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -187,9 +204,9 @@ export async function generateEmployeeAssistantAnswer(
         role: message.role,
         content: message.content,
       })),
-      tools: EMPLOYEE_ASSISTANT_TOOLS,
+      tools: availableTools,
       callModel,
-      executeTool,
+      executeTool: toolRetryGuard.executeTool,
       createToolMessage: (message) => ({
         role: "tool",
         content: message.content,
@@ -205,6 +222,8 @@ export async function generateEmployeeAssistantAnswer(
       fallbackModel,
       attempt,
       signal: timeoutSignal,
+      isRecoverable: (error) =>
+        toolRetryGuard.canFallback() && isRecoverableProviderError(error),
     });
     return { content: result.content, usedToolNames: result.usedToolNames };
   } catch (error) {

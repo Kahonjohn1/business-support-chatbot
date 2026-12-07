@@ -46,7 +46,19 @@ interface MockBuilder {
   maybeSingle(): Promise<QueryResult<unknown>>;
   insert(
     payload: Record<string, unknown>
-  ): { select(): { maybeSingle(): Promise<QueryResult<{ id: string }>> } };
+  ): {
+    select(): {
+      maybeSingle(): Promise<
+        QueryResult<{
+          id: string;
+          project_code: string;
+          name: string;
+          status: string;
+          progress_notes: string;
+        }>
+      >;
+    };
+  };
 }
 
 function makeClient(options: MockOptions = {}) {
@@ -93,9 +105,23 @@ function makeClient(options: MockOptions = {}) {
           select: () => ({
             maybeSingle: async () =>
               ({
-                data: options.insertError ? null : { id: "created-id" },
+                data: options.insertError
+                  ? null
+                  : {
+                      id: "created-id",
+                      project_code: String(payload.project_code ?? ""),
+                      name: String(payload.name ?? ""),
+                      status: String(payload.status ?? ""),
+                      progress_notes: String(payload.progress_notes ?? ""),
+                    },
                 error: options.insertError ?? null,
-              }) as QueryResult<{ id: string }>,
+              }) as QueryResult<{
+                id: string;
+                project_code: string;
+                name: string;
+                status: string;
+                progress_notes: string;
+              }>,
           }),
         };
       },
@@ -226,6 +252,15 @@ test("project creation requires an active Marque manager and stores session owne
   const { client, calls } = makeClient();
   const result = await createMarqueProject(context(client), projectInput());
   assert.equal(result.ok, true);
+  if (result.ok) {
+    assert.deepEqual(result.data, {
+      id: "created-id",
+      projectCode: "CUSTOMER-SUPPORT-PORTAL-Y9ZDW5",
+      name: "Customer support portal",
+      summary: "One place for support delivery.",
+      status: "active",
+    });
+  }
   assert.deepEqual(calls.inserts[0], {
     name: "Customer support portal",
     project_code: "CUSTOMER-SUPPORT-PORTAL-Y9ZDW5",

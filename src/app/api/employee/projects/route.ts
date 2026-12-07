@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { parseCreateProjectPayload } from "@/lib/employee/projectTaskInput";
 import { createMarqueProject } from "@/lib/employee/projectTaskManagement";
-import { hasRoleAtLeast } from "@/lib/employee/roles";
+import { hasPermission } from "@/lib/employee/roles";
 import { getEmployeeSession } from "@/lib/employee/session";
 import { isSameOriginRequest } from "@/lib/http/origin";
 import { createClient } from "@/lib/supabase/server";
@@ -15,7 +15,7 @@ export async function POST(request: NextRequest) {
   if (!session) {
     return NextResponse.json({ error: "Sign in to create projects." }, { status: 401 });
   }
-  if (!hasRoleAtLeast(session.user.role, "manager")) {
+  if (!hasPermission(session.user.role, "projects:create")) {
     return NextResponse.json({ error: "Manager or administrator access is required." }, { status: 403 });
   }
 
