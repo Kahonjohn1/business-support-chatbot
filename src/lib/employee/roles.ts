@@ -37,6 +37,49 @@ export function parseEmployeeRole(value: unknown): EmployeeRole {
   return isEmployeeRole(value) ? value : "viewer";
 }
 
+export interface EmployeeMembershipAuthorization {
+  companyId: string;
+  role: string;
+  status: string;
+}
+
+export function resolveEmployeeSessionRole(
+  profile: { role: unknown; status: unknown } | null,
+  membership: EmployeeMembershipAuthorization | null,
+  companyId: string
+): EmployeeRole | null {
+  if (
+    !profile ||
+    profile.status !== "active" ||
+    !membership ||
+    membership.companyId !== companyId ||
+    membership.status !== "active"
+  ) {
+    return null;
+  }
+
+  let membershipRoleCeiling: EmployeeRole;
+  switch (membership.role) {
+    case "owner":
+    case "admin":
+      membershipRoleCeiling = "admin";
+      break;
+    case "operator":
+      membershipRoleCeiling = "staff";
+      break;
+    case "viewer":
+      membershipRoleCeiling = "viewer";
+      break;
+    default:
+      return null;
+  }
+
+  const profileRole = parseEmployeeRole(profile.role);
+  return roleRank[profileRole] <= roleRank[membershipRoleCeiling]
+    ? profileRole
+    : membershipRoleCeiling;
+}
+
 export function hasPermission(
   role: EmployeeRole,
   permission: EmployeePermission
