@@ -22,8 +22,7 @@ export const MAX_DOCX_INFLATED_BYTES = 20 * 1024 * 1024;
 // only be accepted on a self-hosted/Node runtime without that cap.
 export const MAX_BODY_BYTES = MAX_TOTAL_FILE_BYTES + 2 * 1024 * 1024; // ~27 MB
 
-// Default per-instance chat rate limit (best-effort; see src/lib/rateLimit.ts).
-// Both values can be overridden with the RATE_LIMIT_MAX / RATE_LIMIT_WINDOW_MS
-// environment variables. This is process-local, not distributed protection.
+// Default shared public-chat rate limit (see src/lib/rateLimit.ts). Both values
+// can be overridden with the RATE_LIMIT_MAX / RATE_LIMIT_WINDOW_MS variables.
 export const RATE_LIMIT_MAX = 30;
 export const RATE_LIMIT_WINDOW_MS = 60_000;

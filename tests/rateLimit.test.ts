@@ -1,52 +1,90 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createRateLimiter } from "../src/lib/rateLimit.ts";
+import {
+  checkRateLimitWithRpc,
+  hashRateLimitKey,
+  SharedRateLimitUnavailableError,
+  type RateLimitConfig,
+} from "../src/lib/rateLimit.ts";
 
-test("allows requests up to the limit within the window", () => {
-  const limiter = createRateLimiter({ limit: 3, windowMs: 1000 });
+const config: RateLimitConfig = { limit: 30, windowMs: 60_000 };
+const secret = "test-only-public-chat-hmac-secret-32-bytes";
 
-  const first = limiter.check("client", 1000);
-  const second = limiter.check("client", 1100);
-  const third = limiter.check("client", 1200);
+test("rate-limit keys are HMACed and never passed raw to the store", async () => {
+  const rawClientKey = "203.0.113.42";
+  const keyHash = hashRateLimitKey(rawClientKey, secret);
+  assert.match(keyHash, /^[0-9a-f]{64}$/);
+  assert.notEqual(keyHash, rawClientKey);
+  assert.notEqual(keyHash, hashRateLimitKey(rawClientKey, `${secret}-rotated`));
 
-  assert.equal(first.allowed, true);
-  assert.equal(first.remaining, 2);
-  assert.equal(second.allowed, true);
-  assert.equal(second.remaining, 1);
-  assert.equal(third.allowed, true);
-  assert.equal(third.remaining, 0);
+  let storedKey = "";
+  const result = await checkRateLimitWithRpc(
+    rawClientKey,
+    config,
+    secret,
+    async (hash, receivedConfig) => {
+      storedKey = hash;
+      assert.deepEqual(receivedConfig, config);
+      return {
+        data: [{ allowed: true, remaining: 29, retry_after_seconds: 0 }],
+        error: null,
+      };
+    }
+  );
+
+  assert.equal(storedKey, keyHash);
+  assert.equal(storedKey.includes(rawClientKey), false);
+  assert.deepEqual(result, { allowed: true, remaining: 29, retryAfterSeconds: 0 });
 });
 
-test("blocks requests beyond the limit and reports a retry delay", () => {
-  const limiter = createRateLimiter({ limit: 2, windowMs: 1000 });
-  limiter.check("client", 1000);
-  limiter.check("client", 1000);
+test("rate-limit RPC denial preserves retry information", async () => {
+  const result = await checkRateLimitWithRpc(
+    "global",
+    config,
+    secret,
+    async () => ({
+      data: [{ allowed: false, remaining: 0, retry_after_seconds: 17 }],
+      error: null,
+    })
+  );
 
-  const blocked = limiter.check("client", 1000);
-
-  assert.equal(blocked.allowed, false);
-  assert.equal(blocked.remaining, 0);
-  assert.ok(blocked.retryAfterSeconds >= 1);
+  assert.deepEqual(result, {
+    allowed: false,
+    remaining: 0,
+    retryAfterSeconds: 17,
+  });
 });
 
-test("resets once the window has elapsed", () => {
-  const limiter = createRateLimiter({ limit: 1, windowMs: 1000 });
-  assert.equal(limiter.check("client", 1000).allowed, true);
-  assert.equal(limiter.check("client", 1500).allowed, false);
-  assert.equal(limiter.check("client", 2001).allowed, true);
+test("rate-limit store failures fail closed", async () => {
+  await assert.rejects(
+    () =>
+      checkRateLimitWithRpc("global", config, secret, async () => {
+        throw new Error("storage unavailable");
+      }),
+    SharedRateLimitUnavailableError
+  );
+  await assert.rejects(
+    () =>
+      checkRateLimitWithRpc("global", config, secret, async () => ({
+        data: null,
+        error: { message: "storage unavailable" },
+      })),
+    SharedRateLimitUnavailableError
+  );
 });
 
-test("tracks each key independently", () => {
-  const limiter = createRateLimiter({ limit: 1, windowMs: 1000 });
-  assert.equal(limiter.check("a", 1000).allowed, true);
-  assert.equal(limiter.check("b", 1000).allowed, true);
-  assert.equal(limiter.check("a", 1000).allowed, false);
-  assert.equal(limiter.check("b", 1000).allowed, false);
-});
-
-test("clamps a non-positive limit to at least one request", () => {
-  const limiter = createRateLimiter({ limit: 0, windowMs: 1000 });
-  assert.equal(limiter.check("client", 1000).allowed, true);
-  assert.equal(limiter.check("client", 1000).allowed, false);
+test("malformed RPC responses and invalid HMAC configuration fail closed", async () => {
+  await assert.rejects(
+    () =>
+      checkRateLimitWithRpc("global", config, secret, async () => ({
+        data: [{ allowed: true, remaining: 30, retry_after_seconds: 1 }],
+        error: null,
+      })),
+    SharedRateLimitUnavailableError
+  );
+  assert.throws(
+    () => hashRateLimitKey("global", "short"),
+    SharedRateLimitUnavailableError
+  );
 });

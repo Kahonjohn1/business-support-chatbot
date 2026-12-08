@@ -31,12 +31,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 test("the public route cannot execute a project-status tool or return its demo record", async (t) => {
-  process.env.GROQ_API_KEY = "test-only-public-chat-key";
+  const testEnvironment = {
+    NODE_ENV: "test",
+    GROQ_API_KEY: "test-only-public-chat-key",
+    NEXT_PUBLIC_SUPABASE_URL: "https://supabase.test",
+    SUPABASE_SERVICE_ROLE_KEY: "test-only-service-role-key",
+    PUBLIC_CHAT_RATE_LIMIT_HMAC_SECRET:
+      "test-only-public-chat-hmac-secret-32-bytes",
+  };
+  const previousEnvironment = Object.fromEntries(
+    Object.keys(testEnvironment).map((name) => [name, process.env[name]])
+  );
+  Object.assign(process.env, testEnvironment);
   t.after(() => {
-    delete process.env.GROQ_API_KEY;
+    for (const [name, value] of Object.entries(previousEnvironment)) {
+      if (typeof value === "string") process.env[name] = value;
+      else delete process.env[name];
+    }
   });
 
   const requests: CapturedGroqRequest[] = [];
+  let limiterCalls = 0;
   t.mock.method(
     globalThis,
     "fetch",
@@ -44,6 +59,17 @@ test("the public route cannot execute a project-status tool or return its demo r
       _input: RequestInfo | URL,
       init?: RequestInit
     ): Promise<Response> => {
+      const url = String(_input);
+      if (url.includes("/rest/v1/rpc/consume_public_chat_rate_limit")) {
+        limiterCalls += 1;
+        return new Response(
+          JSON.stringify([
+            { allowed: true, remaining: 29, retry_after_seconds: 0 },
+          ]),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+
       requests.push(
         JSON.parse(String(init?.body)) as CapturedGroqRequest
       );
@@ -78,6 +104,7 @@ test("the public route cannot execute a project-status tool or return its demo r
   };
 
   assert.equal(response.status, 200);
+  assert.equal(limiterCalls, 1);
   assert.equal(
     payload.message?.content,
     "I cannot access internal project records; project-status lookup is unavailable."

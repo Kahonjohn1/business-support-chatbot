@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import type { MessageRole } from "@/types/chat";
 import {
   MAX_ATTACHMENTS,
@@ -11,7 +12,11 @@ import {
 } from "@/lib/chatLimits";
 import { parseMultipartBody, type RawFile } from "@/lib/multipart";
 import { declaredBodyTooLarge, readBodyWithLimit } from "@/lib/requestBody";
-import { createRateLimiter } from "@/lib/rateLimit";
+import {
+  checkPublicChatRateLimit,
+  type RateLimitConfig,
+  type RateLimitResult,
+} from "@/lib/rateLimit";
 import { prepareFile, type PreparedFile } from "@/lib/fileProcessing";
 import {
   GroqAttachmentError,
@@ -39,6 +44,13 @@ function errorResponse(status: number, message: string): Response {
   return Response.json({ error: message }, { status });
 }
 
+function rateLimitUnavailableResponse(): Response {
+  return Response.json(
+    { error: "Chat is temporarily unavailable. Please try again shortly." },
+    { status: 503, headers: { "Retry-After": "10" } }
+  );
+}
+
 // Oversized-body response: the request body may be left unconsumed, so close the
 // connection after the response rather than reusing it with unread bytes.
 function oversizedResponse(): Response {
@@ -50,35 +62,152 @@ function oversizedResponse(): Response {
 
 function readEnvInt(name: string, fallback: number): number {
   const value = Number(process.env[name]);
-  return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
+  return Number.isFinite(value) && value >= 1 ? Math.floor(value) : fallback;
 }
 
-// Best-effort, process-local limiter. See src/lib/rateLimit.ts for the important
-// caveat: this is not distributed protection, only a single-instance safeguard.
-const rateLimiter = createRateLimiter({
+const rateLimitConfig: RateLimitConfig = {
   limit: readEnvInt("RATE_LIMIT_MAX", RATE_LIMIT_MAX),
   windowMs: readEnvInt("RATE_LIMIT_WINDOW_MS", RATE_LIMIT_WINDOW_MS),
-});
+};
 
-// Client IP headers (x-forwarded-for / x-real-ip) are supplied by the caller
-// unless a proxy rewrites them, so a directly exposed client can spoof them.
-// Trust them only when the deployment explicitly opts in (TRUST_PROXY), e.g.
-// when running behind a managed platform load balancer we control.
-const TRUST_PROXY = /^(1|true|yes)$/i.test(
-  process.env.TRUST_PROXY?.trim() ?? ""
-);
+function readTrustProxyHops(): number {
+  const value = Number(process.env.TRUST_PROXY_HOPS);
+  return Number.isSafeInteger(value) && value >= 1 ? value : 1;
+}
 
-function getClientKey(request: Request): string {
-  if (TRUST_PROXY) {
-    const forwarded = request.headers.get("x-forwarded-for");
-    const first = forwarded?.split(",")[0]?.trim();
-    if (first) return first;
-    const realIp = request.headers.get("x-real-ip")?.trim();
+function firstHeaderValue(value: string | null): string | null {
+  const first = value?.split(",")[0]?.trim();
+  return first || null;
+}
+
+function forwardedHeaderValue(value: string | null, hops: number): string | null {
+  if (!value) return null;
+  const entries = value
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  const index = entries.length - hops;
+  return index >= 0 ? entries[index] : null;
+}
+
+// Vercel overwrites x-forwarded-for, x-real-ip, and x-vercel-forwarded-for with
+// the client IP, so those headers are trusted automatically on Vercel. On other
+// deployments, trust X-Forwarded-For only when TRUST_PROXY is explicitly enabled
+// behind a proxy that appends the client address. TRUST_PROXY_HOPS controls how
+// many trusted proxy hops are counted from the right of X-Forwarded-For.
+function getClientKey(request: Request): string | null {
+  const onVercel = process.env.VERCEL === "1";
+  const explicitlyTrusted = /^(1|true|yes)$/i.test(
+    process.env.TRUST_PROXY?.trim() ?? ""
+  );
+
+  if (onVercel) {
+    const vercelForwarded = normalizeClientIp(
+      firstHeaderValue(request.headers.get("x-vercel-forwarded-for")) ?? ""
+    );
+    if (vercelForwarded) return vercelForwarded;
+
+    const forwarded = normalizeClientIp(
+      firstHeaderValue(request.headers.get("x-forwarded-for")) ?? ""
+    );
+    if (forwarded) return forwarded;
+  } else if (explicitlyTrusted) {
+    const forwarded = normalizeClientIp(
+      forwardedHeaderValue(
+        request.headers.get("x-forwarded-for"),
+        readTrustProxyHops()
+      ) ?? ""
+    );
+    if (forwarded) return forwarded;
+  }
+
+  if (onVercel) {
+    const realIp = normalizeClientIp(
+      request.headers.get("x-real-ip")?.trim() ?? ""
+    );
     if (realIp) return realIp;
   }
-  // No reliable per-client identity: fall back to a single shared bucket. This
-  // is not spoofable, but it limits the whole instance together.
-  return "global";
+
+  // Do not silently put every unidentified production client into one shared
+  // bucket, since one caller could exhaust it for everyone. Non-production runs
+  // keep the shared fallback for local development and tests.
+  return process.env.NODE_ENV === "production" ? null : "global";
+}
+
+function parseIpv6Groups(value: string): number[] | null {
+  const address = value.split("%")[0];
+  const sections = address.split("::");
+  if (sections.length > 2) return null;
+
+  const parseSection = (section: string): number[] | null => {
+    if (!section) return [];
+
+    const groups: number[] = [];
+    const parts = section.split(":");
+    for (let index = 0; index < parts.length; index += 1) {
+      const part = parts[index];
+      if (part.includes(".")) {
+        if (index !== parts.length - 1 || isIP(part) !== 4) return null;
+        const octets = part.split(".").map(Number);
+        groups.push(
+          (octets[0] << 8) | octets[1],
+          (octets[2] << 8) | octets[3]
+        );
+      } else {
+        if (!/^[0-9a-fA-F]{1,4}$/.test(part)) return null;
+        groups.push(Number.parseInt(part, 16));
+      }
+    }
+    return groups;
+  };
+
+  const left = parseSection(sections[0]);
+  if (!left) return null;
+
+  if (sections.length === 1) {
+    return left.length === 8 ? left : null;
+  }
+
+  const right = parseSection(sections[1]);
+  if (!right) return null;
+
+  const missing = 8 - left.length - right.length;
+  if (missing < 1) return null;
+
+  return [...left, ...Array<number>(missing).fill(0), ...right];
+}
+
+function normalizeClientIp(value: string): string | null {
+  const candidate = value.trim();
+  const family = isIP(candidate);
+  if (family === 4) return candidate;
+  if (family !== 6) return null;
+
+  const groups = parseIpv6Groups(candidate);
+  if (!groups) return null;
+
+  const isIpv4Mapped =
+    groups[0] === 0 &&
+    groups[1] === 0 &&
+    groups[2] === 0 &&
+    groups[3] === 0 &&
+    groups[4] === 0 &&
+    groups[5] === 0xffff;
+  if (isIpv4Mapped) {
+    return [
+      groups[6] >> 8,
+      groups[6] & 0xff,
+      groups[7] >> 8,
+      groups[7] & 0xff,
+    ].join(".");
+  }
+
+  // Key IPv6 clients by their /64 prefix so a client cannot bypass the limit by
+  // rotating addresses within its normal allocation.
+  return `${groups
+    .slice(0, 4)
+    .map((group) => group.toString(16))
+    .join(":")}::/64`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -161,7 +290,20 @@ function parseMessages(payload: unknown): MessagesResult {
 export async function POST(request: Request): Promise<Response> {
   const tReq0 = Date.now();
   const reqId = "api" + Math.random().toString(36).slice(2,8);
-  const rate = rateLimiter.check(getClientKey(request));
+  const clientKey = getClientKey(request);
+  if (!clientKey) {
+    console.error("[public-chat] unable to determine a trusted client IP");
+    return rateLimitUnavailableResponse();
+  }
+
+  let rate: RateLimitResult;
+  try {
+    rate = await checkPublicChatRateLimit(clientKey, rateLimitConfig);
+  } catch {
+    console.error("[public-chat] shared rate limiter unavailable");
+    return rateLimitUnavailableResponse();
+  }
+
   if (!rate.allowed) {
     return Response.json(
       { error: "Too many requests. Please wait a moment and try again." },

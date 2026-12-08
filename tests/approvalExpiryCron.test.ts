@@ -183,9 +183,16 @@ test("cron distinguishes configuration failures from sweep failures", async () =
   assert.equal(failure.status, 500);
 });
 
-test("cron deployment uses a protected non-cached route and a daily Vercel schedule", async () => {
+test("cron deployment uses protected non-cached routes and daily Vercel schedules", async () => {
   const route = await readFile(
     new URL("../src/app/api/cron/approval-expiry/route.ts", import.meta.url),
+    "utf8"
+  );
+  const rateLimitCleanupRoute = await readFile(
+    new URL(
+      "../src/app/api/cron/public-chat-rate-limit-cleanup/route.ts",
+      import.meta.url
+    ),
     "utf8"
   );
   const vercel = JSON.parse(
@@ -199,9 +206,18 @@ test("cron deployment uses a protected non-cached route and a daily Vercel sched
   assert.match(route, /runApprovalExpiryCron\(request\)/);
   assert.match(route, /Response\.json\(result\.body, \{ status: result\.status \}\)/);
   assert.doesNotMatch(route, /SUPABASE_SERVICE_ROLE_KEY|CRON_SECRET/);
+  assert.match(rateLimitCleanupRoute, /await connection\(\);/);
+  assert.match(rateLimitCleanupRoute, /export const maxDuration = 10;/);
+  assert.match(rateLimitCleanupRoute, /runPublicChatRateLimitCleanup\(request\)/);
+  assert.doesNotMatch(rateLimitCleanupRoute, /SUPABASE_SERVICE_ROLE_KEY|CRON_SECRET/);
 
   assert.deepEqual(vercel.crons, [
     { path: APPROVAL_EXPIRY_CRON_PATH, schedule: "0 0 * * *" },
+    {
+      path: "/api/cron/public-chat-rate-limit-cleanup",
+      schedule: "30 0 * * *",
+    },
   ]);
   assert.match(envExample, /^CRON_SECRET=$/m);
+  assert.match(envExample, /^PUBLIC_CHAT_RATE_LIMIT_HMAC_SECRET=$/m);
 });

@@ -15,10 +15,22 @@ const CANDIDATE_SUFFIXES = [
 
 export async function resolve(specifier, context, nextResolve) {
   if (
+    specifier === "./env" &&
+    context.parentURL?.endsWith("/src/lib/supabase/admin.ts")
+  ) {
+    const candidate = new URL("./env.ts", context.parentURL);
+    if (existsSync(fileURLToPath(candidate))) {
+      return { url: candidate.href, shortCircuit: true };
+    }
+  }
+
+  if (
     specifier === "server-only" &&
     [
       "/src/lib/fileProcessing.ts",
       "/src/lib/groq.ts",
+      "/src/lib/rateLimit.ts",
+      "/src/lib/publicChatRateLimitCleanup.ts",
     ].some((suffix) => context.parentURL?.endsWith(suffix))
   ) {
     return { url: "data:text/javascript,", shortCircuit: true };

@@ -4,6 +4,10 @@
     {
       "path": "/api/cron/approval-expiry",
       "schedule": "0 0 * * *"
+    },
+    {
+      "path": "/api/cron/public-chat-rate-limit-cleanup",
+      "schedule": "30 0 * * *"
     }
   ]
 }
