@@ -1,11 +1,8 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
-import { Plug, RefreshCw, ShieldCheck } from "lucide-react";
-import { integrations } from "@/lib/employee/mockData";
+import { RefreshCw, ShieldCheck } from "lucide-react";
 import { EmailAccountsPanel } from "@/components/employee/EmailAccountsPanel";
-import { IntegrationCard } from "@/components/employee/IntegrationCard";
 import { PageHeader } from "@/components/employee/PageHeader";
-import { PreviewButton } from "@/components/employee/PreviewButton";
 import { SectionCard } from "@/components/employee/SectionCard";
 import { getActiveCompanyId, listEmailAccounts } from "@/lib/email/accounts";
 import { isEmailProviderConfigured } from "@/lib/email/config";
@@ -28,8 +25,6 @@ export default async function IntegrationsPage({ searchParams }: IntegrationsPag
   const { user } = await requireEmployee();
   const params = await searchParams;
   const status = typeof params.email === "string" ? params.email : undefined;
-  const connectedCount = integrations.filter((item) => item.status === "Connected").length;
-  const attentionCount = integrations.filter((item) => item.status === "Needs attention").length;
   const supabase = await createClient();
   const companyId = await getActiveCompanyId(supabase, user.id);
   const accounts = companyId ? await listEmailAccounts(supabase, user.id, companyId) : [];
@@ -44,8 +39,7 @@ export default async function IntegrationsPage({ searchParams }: IntegrationsPag
       <PageHeader
         eyebrow="Connected systems"
         title="Integrations"
-        description="Preview the system map for delivery, communication, data, and AI providers used across Marque."
-        actions={<PreviewButton icon={Plug}>Add integration</PreviewButton>}
+        description="Manage email connections and see other integrations when they are ready to connect."
       />
 
       <SectionCard
@@ -61,35 +55,11 @@ export default async function IntegrationsPage({ searchParams }: IntegrationsPag
         />
       </SectionCard>
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="rounded-2xl border border-border bg-surface p-4 shadow-xs">
-          <p className="text-xs text-muted-foreground">Available integrations</p>
-          <p className="mt-2 text-2xl font-semibold text-foreground">
-            {String(integrations.length).padStart(2, "0")}
-          </p>
-          <p className="mt-2 text-[11px] text-muted-foreground">Illustrative system catalogue</p>
-        </div>
-        <div className="rounded-2xl border border-border bg-surface p-4 shadow-xs">
-          <p className="text-xs text-muted-foreground">Connected</p>
-          <p className="mt-2 text-2xl font-semibold text-foreground">
-            {String(connectedCount).padStart(2, "0")}
-          </p>
-          <p className="mt-2 text-[11px] text-muted-foreground">Status preview only</p>
-        </div>
-        <div className="rounded-2xl border border-border bg-surface p-4 shadow-xs">
-          <p className="text-xs text-muted-foreground">Needs attention</p>
-          <p className="mt-2 text-2xl font-semibold text-foreground">
-            {String(attentionCount).padStart(2, "0")}
-          </p>
-          <p className="mt-2 text-[11px] text-muted-foreground">Review before production use</p>
-        </div>
-      </div>
-
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {integrations.map((integration) => (
-          <IntegrationCard key={integration.id} integration={integration} />
-        ))}
-      </div>
+      <SectionCard title="More integrations">
+        <p className="rounded-xl border border-dashed border-border px-6 py-10 text-center text-sm text-muted-foreground">
+          More integrations coming soon. Available integrations will appear here when they are ready to connect.
+        </p>
+      </SectionCard>
 
       <SectionCard
         title="Connection posture"
@@ -106,8 +76,8 @@ export default async function IntegrationsPage({ searchParams }: IntegrationsPag
           <div className="flex gap-2.5">
             <RefreshCw className="mt-0.5 h-4 w-4 shrink-0 text-action-teal" aria-hidden="true" />
             <p className="text-[11px] leading-relaxed text-muted-foreground">
-              Sync status, timestamps, and failures will require a real integration service before
-              these cards become live.
+              Connection status, sync times, and failures will appear here only when backed by a
+              real integration service.
             </p>
           </div>
         </div>

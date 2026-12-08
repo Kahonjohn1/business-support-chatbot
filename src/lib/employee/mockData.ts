@@ -61,16 +61,6 @@ export interface Automation {
   owner: string;
 }
 
-export interface Integration {
-  id: string;
-  name: string;
-  category: string;
-  status: "Connected" | "Available" | "Needs attention";
-  connectedBy?: string;
-  lastSync?: string;
-  description: string;
-}
-
 export interface ActivityItem {
   id: string;
   actor: string;
@@ -414,59 +404,6 @@ export const automations: Automation[] = [
     lastRun: "18 Nov, 09:15",
     successRate: 74,
     owner: "Daniel Voss",
-  },
-];
-
-export const integrations: Integration[] = [
-  {
-    id: "i1",
-    name: "Supabase",
-    category: "Data & authentication",
-    status: "Connected",
-    connectedBy: "Theo Kim",
-    lastSync: "4 min ago",
-    description: "Employee accounts, operational records, and audit storage.",
-  },
-  {
-    id: "i2",
-    name: "Groq",
-    category: "AI provider",
-    status: "Connected",
-    connectedBy: "Jordan Blake",
-    lastSync: "12 min ago",
-    description: "Public support assistant and planned internal assistant runtime.",
-  },
-  {
-    id: "i3",
-    name: "Linear",
-    category: "Delivery tracking",
-    status: "Needs attention",
-    connectedBy: "Amara Nwosu",
-    lastSync: "2 days ago",
-    description: "Project and issue synchronization for delivery reporting.",
-  },
-  {
-    id: "i4",
-    name: "Slack",
-    category: "Communication",
-    status: "Connected",
-    connectedBy: "Rina Laurent",
-    lastSync: "28 min ago",
-    description: "Approval notifications and operational alerts.",
-  },
-  {
-    id: "i5",
-    name: "Google Drive",
-    category: "Documents",
-    status: "Available",
-    description: "Connect approved company documents for internal operations.",
-  },
-  {
-    id: "i6",
-    name: "Zoom",
-    category: "Meetings",
-    status: "Available",
-    description: "Link customer and delivery sessions to project records.",
   },
 ];
 
