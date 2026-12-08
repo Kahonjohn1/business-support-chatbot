@@ -8,7 +8,6 @@ import {
   VISION_MODEL,
   buildRequestOptions,
   resolveMaxOutputTokens,
-  supportsToolCalling,
 } from "@/lib/groqConfig";
 import {
   isAbortError,
@@ -20,21 +19,6 @@ import {
 import { SUPPORT_SYSTEM_INSTRUCTION } from "@/lib/systemInstruction";
 import { CSV_MIME, DOCX_MIME, PDF_MIME, TEXT_MIME } from "@/lib/fileProcessing";
 import type { PreparedFile } from "@/lib/fileProcessing";
-import {
-  MAX_TOOL_CALLS,
-  MAX_TOOL_ITERATIONS,
-  parseToolCalls,
-  runToolLoop,
-  type ToolCall,
-} from "@/lib/toolCalling";
-import {
-  GET_PROJECT_STATUS_TOOL_NAME,
-  NO_TOOL_USE_INSTRUCTION,
-  REGISTERED_TOOLS,
-  TOOL_USE_INSTRUCTION,
-  ensureDemoDataDisclosure,
-  executeRegisteredTool,
-} from "@/tools/projectStatusTool";
 
 // Server-only Groq chat-completions service (OpenAI-compatible HTTP API). The
 // API key and model never reach the client.
@@ -96,11 +80,8 @@ type GroqContentPart =
   | { type: "image_url"; image_url: { url: string } };
 
 interface GroqMessage {
-  role: "system" | "user" | "assistant" | "tool";
-  content: string | GroqContentPart[] | null;
-  tool_calls?: ToolCall[];
-  tool_call_id?: string;
-  name?: string;
+  role: "system" | "user" | "assistant";
+  content: string | GroqContentPart[];
 }
 
 function isImageFile(file: PreparedFile): boolean {
@@ -340,35 +321,25 @@ export async function generateAssistantReply(
   }, 0);
   try { console.log(JSON.stringify({level:"info",reqId,phase:"groq.start",model,ctx:{msgCount:ctxMsgCount,totalChars:ctxTotalChars,attachCount:ctxAttachCount,attachBytes:ctxAttachBytes}})); } catch {}
 
-  // One model attempt. Tool definitions are only offered to documented
-  // tool-capable models; every request in the loop reuses the same abort
-  // signal, timeout, and output cap as the original single-call path.
+  // Public chat has no project-data tools; each request is a single model call.
   const attempt = async (modelName: string): Promise<string> => {
     const t0 = Date.now();
-    const toolEnabled = supportsToolCalling(modelName);
     const attemptMessages: GroqMessage[] = [
       {
         role: "system",
-        content: `${systemInstruction}\n\n${
-          toolEnabled ? TOOL_USE_INSTRUCTION : NO_TOOL_USE_INSTRUCTION
-        }`,
+        content: systemInstruction,
       },
       ...groqMessages.slice(1),
     ];
 
     const requestCompletion = async (
-      messagesToSend: GroqMessage[],
-      toolChoice?: "auto" | "none"
-    ): Promise<GroqMessage> => {
+      messagesToSend: GroqMessage[]
+    ): Promise<string> => {
       const body: Record<string, unknown> = {
         model: modelName,
         messages: messagesToSend,
         max_completion_tokens: requestOptions.maxCompletionTokens,
       };
-      if (toolEnabled) {
-        body.tools = REGISTERED_TOOLS;
-        body.tool_choice = toolChoice ?? "auto";
-      }
 
       const response = await fetch(API_URL, {
         method: "POST",
@@ -394,80 +365,21 @@ export async function generateAssistantReply(
       }
       const payload = (await response.json()) as {
         choices?: Array<{
-          message?: { content?: unknown; tool_calls?: unknown };
+          message?: { content?: unknown };
         }>;
       };
-      const message = payload?.choices?.[0]?.message;
-      const content =
-        typeof message?.content === "string" ? message.content : null;
-      const toolCalls = toolEnabled ? parseToolCalls(message?.tool_calls) : [];
-      return {
-        role: "assistant",
-        content,
-        ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
-      };
+      const content = payload?.choices?.[0]?.message?.content;
+      return typeof content === "string" ? content.trim() : "";
     };
 
     try {
       console.log(JSON.stringify({level:"info",reqId,phase:"groq.attempt.start",model:modelName}));
 
-      let reply: string;
-      if (toolEnabled) {
-        const loopResult = await runToolLoop<GroqMessage>({
-          messages: attemptMessages,
-          tools: [...REGISTERED_TOOLS],
-          maxIterations: MAX_TOOL_ITERATIONS,
-          maxToolCalls: MAX_TOOL_CALLS,
-          callModel: async ({ messages: loopMessages, toolChoice }) => {
-            const assistantMessage = await requestCompletion(
-              loopMessages,
-              toolChoice
-            );
-            return {
-              content:
-                typeof assistantMessage.content === "string"
-                  ? assistantMessage.content
-                  : null,
-              toolCalls: assistantMessage.tool_calls ?? [],
-              assistantMessage,
-            };
-          },
-          executeTool: executeRegisteredTool,
-          createToolMessage: (toolMessage) => ({
-            role: "tool",
-            content: toolMessage.content,
-            tool_call_id: toolMessage.tool_call_id,
-            name: toolMessage.name,
-          }),
-          onToolResult: ({ iteration, toolName, ok }) => {
-            try {
-              console.log(JSON.stringify({
-                level: "info",
-                reqId,
-                phase: "groq.tool.result",
-                model: modelName,
-                iteration,
-                toolName,
-                ok,
-              }));
-            } catch {}
-          },
-        });
-        reply = loopResult.usedToolNames.includes(GET_PROJECT_STATUS_TOOL_NAME)
-          ? ensureDemoDataDisclosure(loopResult.content)
-          : loopResult.content;
-      } else {
-        const assistantMessage = await requestCompletion(attemptMessages);
-        const content =
-          typeof assistantMessage.content === "string"
-            ? assistantMessage.content.trim()
-            : "";
-        if (!content) {
-          const dur = Date.now() - t0;
-          try { console.log(JSON.stringify({level:"warn",reqId,phase:"groq.attempt.empty",model:modelName,durMs:dur})); } catch {}
-          throw new GroqProviderError("The model returned an empty response.");
-        }
-        reply = content;
+      const reply = await requestCompletion(attemptMessages);
+      if (!reply) {
+        const dur = Date.now() - t0;
+        try { console.log(JSON.stringify({level:"warn",reqId,phase:"groq.attempt.empty",model:modelName,durMs:dur})); } catch {}
+        throw new GroqProviderError("The model returned an empty response.");
       }
 
       const dur = Date.now() - t0;

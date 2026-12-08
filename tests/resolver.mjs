@@ -14,6 +14,16 @@ const CANDIDATE_SUFFIXES = [
 ];
 
 export async function resolve(specifier, context, nextResolve) {
+  if (
+    specifier === "server-only" &&
+    [
+      "/src/lib/fileProcessing.ts",
+      "/src/lib/groq.ts",
+    ].some((suffix) => context.parentURL?.endsWith(suffix))
+  ) {
+    return { url: "data:text/javascript,", shortCircuit: true };
+  }
+
   if (specifier.startsWith("@/")) {
     const base = new URL(specifier.slice(2), SRC);
     for (const suffix of CANDIDATE_SUFFIXES) {

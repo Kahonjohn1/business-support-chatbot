@@ -9,12 +9,9 @@ import {
   type ToolCall,
   type ToolMessage,
   type ToolModelRequest,
+  type ToolDefinition,
+  type ToolExecutionResult,
 } from "../src/lib/toolCalling.ts";
-import {
-  GET_PROJECT_STATUS_TOOL,
-  GET_PROJECT_STATUS_TOOL_NAME,
-  executeRegisteredTool,
-} from "../src/tools/projectStatusTool.ts";
 
 interface TestMessage {
   role: "system" | "user" | "assistant" | "tool";
@@ -22,6 +19,31 @@ interface TestMessage {
   tool_calls?: ToolCall[];
   tool_call_id?: string;
   name?: string;
+}
+
+const LOOKUP_TOOL_NAME = "lookup_support_article";
+const LOOKUP_TOOL: ToolDefinition = {
+  type: "function",
+  function: {
+    name: LOOKUP_TOOL_NAME,
+    description: "Look up a support article.",
+    parameters: {
+      type: "object",
+      properties: { query: { type: "string" } },
+      required: ["query"],
+      additionalProperties: false,
+    },
+  },
+};
+
+function executeLookupTool(
+  toolName: string,
+  rawArguments: string
+): ToolExecutionResult {
+  if (toolName !== LOOKUP_TOOL_NAME) {
+    return { ok: false, error: "Unknown tool. No tool was executed." };
+  }
+  return { ok: true, content: rawArguments };
 }
 
 function call(
@@ -48,15 +70,16 @@ function toolMessage(message: ToolMessage): TestMessage {
 test("a registered tool call executes and the loop returns the final answer", async () => {
   const requests: ToolModelRequest<TestMessage>[] = [];
   const executed: Array<{ name: string; args: string }> = [];
+  const toolArguments = JSON.stringify({ query: "support process" });
 
   const result = await runToolLoop<TestMessage>({
-    messages: [{ role: "user", content: "What is the status of PRJ-104?" }],
-    tools: [GET_PROJECT_STATUS_TOOL],
+    messages: [{ role: "user", content: "What is the support process?" }],
+    tools: [LOOKUP_TOOL],
     executeTool: (name, args) => {
       executed.push({ name, args });
       return {
         ok: true,
-        content: JSON.stringify({ found: true, sampleData: true }),
+        content: args,
       };
     },
     createToolMessage: toolMessage,
@@ -65,8 +88,8 @@ test("a registered tool call executes and the loop returns the final answer", as
       if (requests.length === 1) {
         const toolCall = call(
           "call_1",
-          GET_PROJECT_STATUS_TOOL_NAME,
-          JSON.stringify({ projectId: "PRJ-104" })
+          LOOKUP_TOOL_NAME,
+          toolArguments
         );
         return {
           content: null,
@@ -79,21 +102,24 @@ test("a registered tool call executes and the loop returns the final answer", as
         };
       }
       return {
-        content: "PRJ-104 is active.",
+        content: "Here is the relevant support guidance.",
         toolCalls: [],
-        assistantMessage: { role: "assistant", content: "PRJ-104 is active." },
+        assistantMessage: {
+          role: "assistant",
+          content: "Here is the relevant support guidance.",
+        },
       };
     },
   });
 
-  assert.equal(result.content, "PRJ-104 is active.");
-  assert.deepEqual(result.usedToolNames, [GET_PROJECT_STATUS_TOOL_NAME]);
+  assert.equal(result.content, "Here is the relevant support guidance.");
+  assert.deepEqual(result.usedToolNames, [LOOKUP_TOOL_NAME]);
   assert.equal(requests.length, 2);
   assert.equal(requests[0].toolChoice, "auto");
   assert.deepEqual(executed, [
     {
-      name: GET_PROJECT_STATUS_TOOL_NAME,
-      args: JSON.stringify({ projectId: "PRJ-104" }),
+      name: LOOKUP_TOOL_NAME,
+      args: toolArguments,
     },
   ]);
 });
@@ -102,14 +128,14 @@ test("unregistered tools are rejected without running a handler", async () => {
   const requests: ToolModelRequest<TestMessage>[] = [];
 
   const result = await runToolLoop<TestMessage>({
-    messages: [{ role: "user", content: "Delete the project." }],
-    tools: [GET_PROJECT_STATUS_TOOL],
-    executeTool: executeRegisteredTool,
+    messages: [{ role: "user", content: "Call an unavailable tool." }],
+    tools: [LOOKUP_TOOL],
+    executeTool: executeLookupTool,
     createToolMessage: toolMessage,
     callModel: async (request) => {
       requests.push(request);
       if (requests.length === 1) {
-        const toolCall = call("call_bad", "delete_project", "{}");
+        const toolCall = call("call_bad", "unknown_tool", "{}");
         return {
           content: null,
           toolCalls: [toolCall],
@@ -143,7 +169,7 @@ test("the loop caps tool rounds and forces a final answer", async () => {
 
   const result = await runToolLoop<TestMessage>({
     messages: [{ role: "user", content: "Keep looking." }],
-    tools: [GET_PROJECT_STATUS_TOOL],
+    tools: [LOOKUP_TOOL],
     maxIterations: 2,
     executeTool: () => {
       executions++;
@@ -164,8 +190,8 @@ test("the loop caps tool rounds and forces a final answer", async () => {
       }
       const toolCall = call(
         `call_${choices.length}`,
-        GET_PROJECT_STATUS_TOOL_NAME,
-        JSON.stringify({ projectId: "PRJ-404" })
+        LOOKUP_TOOL_NAME,
+        JSON.stringify({ query: "status" })
       );
       return {
         content: null,
@@ -190,7 +216,7 @@ test("the total tool-call cap prevents further execution", async () => {
 
   const result = await runToolLoop<TestMessage>({
     messages: [{ role: "user", content: "Check both." }],
-    tools: [GET_PROJECT_STATUS_TOOL],
+    tools: [LOOKUP_TOOL],
     maxIterations: 1,
     maxToolCalls: 1,
     executeTool: () => {
@@ -203,13 +229,13 @@ test("the total tool-call cap prevents further execution", async () => {
       if (requests.length === 1) {
         const first = call(
           "call_1",
-          GET_PROJECT_STATUS_TOOL_NAME,
-          JSON.stringify({ projectId: "PRJ-104" })
+          LOOKUP_TOOL_NAME,
+          JSON.stringify({ query: "support" })
         );
         const second = call(
           "call_2",
-          GET_PROJECT_STATUS_TOOL_NAME,
-          JSON.stringify({ projectId: "PRJ-105" })
+          LOOKUP_TOOL_NAME,
+          JSON.stringify({ query: "billing" })
         );
         return {
           content: null,
