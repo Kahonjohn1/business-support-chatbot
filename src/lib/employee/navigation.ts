@@ -1,7 +1,9 @@
 import {
   Activity,
   CheckCircle2,
+  FilePenLine,
   FolderKanban,
+  Inbox,
   LayoutDashboard,
   ListTodo,
   Plug,
@@ -42,6 +44,18 @@ export const employeeNavGroups: EmployeeNavGroup[] = [
         label: "AI Assistant",
         description: "Ask a question",
         icon: Sparkles,
+      },
+      {
+        href: "/drafts",
+        label: "My Drafts",
+        description: "Saved AI drafts",
+        icon: FilePenLine,
+      },
+      {
+        href: "/requests",
+        label: "My Requests",
+        description: "Submitted requests and results",
+        icon: Inbox,
       },
       {
         href: "/projects",

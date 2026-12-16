@@ -4,6 +4,7 @@ import {
   resolveApprovalStatus,
   type ApprovalStatus,
 } from "./operationalTypes";
+import { describeApprovalRequest, type ApprovalPresentation } from "./approvalPresentation";
 
 export type AuditOutcome =
   | "permitted"
@@ -81,6 +82,7 @@ export interface ApprovalRecord {
   ref: string;
   requestId: string;
   summary: string;
+  tool: string;
   toolName: string;
   status: ApprovalStatus;
   statusLabel: string;
@@ -99,6 +101,7 @@ export interface ApprovalRecord {
   executionResultLabel: string;
   failureReason: string | null;
   rawArguments: string | null;
+  presentation: ApprovalPresentation;
   detailsLabel: string;
   conversationId: string | null;
   taskId: string | null;
@@ -350,6 +353,7 @@ export async function getApprovalQueue(): Promise<ApprovalRecord[]> {
       ref: row.approval_ref,
       requestId: row.request_id,
       summary: row.summary,
+      tool: row.tool_name,
       toolName: titleCase(row.tool_name),
       status,
       statusLabel: approvalStatusLabels[status] ?? titleCase(status),
@@ -368,6 +372,12 @@ export async function getApprovalQueue(): Promise<ApprovalRecord[]> {
       executionResultLabel: jsonLabel(row.execution_result),
       failureReason: row.failure_reason,
       rawArguments: row.raw_arguments,
+      presentation: describeApprovalRequest({
+        toolName: row.tool_name,
+        summary: row.summary,
+        rawArguments: row.raw_arguments,
+        details: row.details,
+      }),
       detailsLabel: jsonLabel(row.details),
       conversationId: row.conversation_id,
       taskId: row.task_id,

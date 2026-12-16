@@ -158,9 +158,14 @@ export async function POST(request: NextRequest) {
   };
 
   const isAiTaskCreationApproval = approval.tool_name === "request_task_creation";
+  const recoverableEmailApproval =
+    approval.tool_name === "send_email" &&
+    payload.decision === "approved" &&
+    approval.status === "approved";
   if (
     decisionResult.status === "already_decided" &&
-    !(isAiTaskCreationApproval && payload.decision === "approved")
+    !(isAiTaskCreationApproval && payload.decision === "approved") &&
+    !recoverableEmailApproval
   ) {
     return NextResponse.json(response);
   }

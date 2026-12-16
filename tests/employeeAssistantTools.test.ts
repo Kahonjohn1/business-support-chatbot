@@ -510,3 +510,19 @@ test("email assistant audit metadata excludes sender and message content", async
   assert.doesNotMatch(source, /from: account\.email_address,\s*toCount:/);
   assert.match(source, /access_token\|refresh_token\|code_verifier\|client_secret/);
 });
+
+test("assistant instructions explain approval statuses and immediate send_email execution in /approvals", async () => {
+  const {
+    ASSISTANT_TOOL_USE_INSTRUCTION,
+    EMPLOYEE_ASSISTANT_SYSTEM_INSTRUCTION,
+  } = await import("../src/lib/employee/assistantTools.ts");
+
+  assert.match(EMPLOYEE_ASSISTANT_SYSTEM_INSTRUCTION, /pending means awaiting approval/i);
+  assert.match(EMPLOYEE_ASSISTANT_SYSTEM_INSTRUCTION, /approved does not necessarily mean sent/i);
+  assert.match(EMPLOYEE_ASSISTANT_SYSTEM_INSTRUCTION, /executed means execution completed successfully/i);
+  assert.match(EMPLOYEE_ASSISTANT_SYSTEM_INSTRUCTION, /failed means execution failed/i);
+  assert.match(
+    ASSISTANT_TOOL_USE_INSTRUCTION,
+    /approving a send_email request in \/approvals triggers immediate execution/i
+  );
+});

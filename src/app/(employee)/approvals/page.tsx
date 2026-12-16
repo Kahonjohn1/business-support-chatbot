@@ -1,16 +1,10 @@
 import type { Metadata } from "next";
 import { AlertTriangle, Check, Clock, FolderKanban, MessageSquare, ShieldCheck } from "lucide-react";
-import { AvatarWithName } from "@/components/employee/Avatar";
-import { ApprovalDecisionActions } from "@/components/employee/ApprovalDecisionActions";
+import { ApprovalQueueCard } from "@/components/employee/ApprovalQueueCard";
 import { PageHeader } from "@/components/employee/PageHeader";
 import { SectionCard } from "@/components/employee/SectionCard";
-import { StatusBadge } from "@/components/employee/StatusBadge";
 import { requirePermission } from "@/lib/employee/access";
-import {
-  approvalStatusTone,
-  getApprovalQueue,
-  type ApprovalRecord,
-} from "@/lib/employee/reviewData";
+import { getApprovalQueue, type ApprovalRecord } from "@/lib/employee/reviewData";
 
 export const metadata: Metadata = {
   title: "Approvals",
@@ -79,75 +73,12 @@ export default async function ApprovalsPage() {
       >
         <div className="space-y-3">
           {approvals.map((approval) => (
-            <article
+            <ApprovalQueueCard
               key={approval.id}
-              className="rounded-xl border border-border bg-background p-4"
-            >
-              <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <StatusBadge tone={approvalStatusTone(approval.status)}>
-                      {approval.statusLabel}
-                    </StatusBadge>
-                    <span className="text-[11px] font-medium text-muted-foreground">
-                      {approval.ref}
-                    </span>
-                    <span className="text-[11px] text-muted-foreground">
-                      {approval.toolName}
-                    </span>
-                  </div>
-                  <h3 className="mt-2 text-sm font-semibold leading-snug text-foreground">
-                    {approval.summary}
-                  </h3>
-                  <p className="mt-1 text-[11px] text-muted-foreground">
-                    Request {approval.requestId}
-                  </p>
-
-                  <div className="mt-3 grid gap-2 text-[11px] text-muted-foreground sm:grid-cols-2">
-                    <p>Submitted {approval.createdLabel}</p>
-                    <p>Expires {approval.expiresLabel}</p>
-                    <p>Decision {approval.decisionLabel}</p>
-                    <p>Execution {approval.executionLabel}</p>
-                    <p>Result {approval.executionResultLabel}</p>
-                    {approval.conversationId ? <p>Conversation {approval.conversationId}</p> : null}
-                    {approval.taskId ? <p>Task {approval.taskId}</p> : null}
-                    {approval.failureReason ? (
-                      <p className="text-danger">Failure: {approval.failureReason}</p>
-                    ) : null}
-                  </div>
-
-                  {approval.rawArguments ? (
-                    <pre className="mt-3 overflow-x-auto rounded-lg bg-muted p-3 text-[11px] leading-relaxed text-foreground">
-                      {approval.rawArguments}
-                    </pre>
-                  ) : null}
-                  <pre className="mt-3 overflow-x-auto rounded-lg bg-muted p-3 text-[11px] leading-relaxed text-muted-foreground">
-                    {approval.detailsLabel}
-                  </pre>
-
-                  <div className="mt-3">
-                    <AvatarWithName
-                      name={approval.requesterLabel}
-                      meta={`Requested by user ${approval.requestedBy ?? "unknown"}`}
-                    />
-                  </div>
-                </div>
-
-                <div className="flex shrink-0 flex-col items-stretch gap-2">
-                  {approval.status === "pending" && approval.requestedBy !== session.user.id ? (
-                    <ApprovalDecisionActions
-                      approvalId={approval.id}
-                      approvalRef={approval.ref}
-                    />
-                  ) : null}
-                  {approval.status === "pending" && approval.requestedBy === session.user.id ? (
-                    <p className="max-w-xs text-right text-[11px] text-muted-foreground">
-                      You cannot approve your own request.
-                    </p>
-                  ) : null}
-                </div>
-              </div>
-            </article>
+              approval={approval}
+              canDecide={approval.status === "pending" && approval.requestedBy !== session.user.id}
+              isOwnRequest={approval.status === "pending" && approval.requestedBy === session.user.id}
+            />
           ))}
           {approvals.length === 0 ? (
             <p className="py-10 text-center text-sm text-muted-foreground">

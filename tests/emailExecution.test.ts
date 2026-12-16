@@ -581,3 +581,47 @@ test("email execution uses the secure approval RPCs and auditable result fields"
   assert.doesNotMatch(source, /refreshToken\)/);
   assert.doesNotMatch(source, /console\.log/);
 });
+
+test("decision route recovers only already-approved send_email approvals and preserves auth/early-return guards", async () => {
+  const source = await readFile(new URL("../src/app/api/approvals/decisions/route.ts", import.meta.url), "utf8");
+
+  assert.match(source, /isSameOriginRequest\(request\)/);
+  assert.match(source, /getEmployeeSession\(\)/);
+  assert.match(source, /hasPermission\(session\.user\.role, "approvals:review"\)/);
+  assert.match(source, /approval_company_id_for_reviewer/);
+  assert.match(
+    source,
+    /const recoverableEmailApproval =\s*approval\.tool_name === "send_email" &&\s*payload\.decision === "approved" &&\s*approval\.status === "approved";/
+  );
+  assert.match(
+    source,
+    /if \(\s*decisionResult\.status === "already_decided" &&\s*!\(isAiTaskCreationApproval && payload\.decision === "approved"\) &&\s*!recoverableEmailApproval\s*\)\s*\{\s*return NextResponse\.json\(response\);\s*\}/
+  );
+});
+
+test("executeApprovedEmailSend never re-executes executed, failed, executing, expired, or rejected approvals", async () => {
+  for (const status of ["executed", "failed", "executing", "expired", "rejected"] as const) {
+    const { sessionClient, adminClient, calls } = makeClients();
+    let fetchCalled = false;
+    const outcome = await executeApprovedEmailSend(
+      sessionClient,
+      adminClient,
+      context(),
+      { ...approvalRow(), status },
+      {
+        fetchImpl: async () => {
+          fetchCalled = true;
+          throw new Error("provider should not be called");
+        },
+      }
+    );
+
+    assert.equal(fetchCalled, false, `status ${status} must not call provider`);
+    assert.equal(
+      calls.rpc.some((call) => call.name === "begin_company_approval_execution"),
+      false,
+      `status ${status} must not begin execution`
+    );
+    assert.equal(outcome.executed, false, `status ${status} must not execute`);
+  }
+});

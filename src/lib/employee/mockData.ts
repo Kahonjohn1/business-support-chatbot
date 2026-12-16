@@ -50,17 +50,6 @@ export interface Approval {
   detail: string;
 }
 
-export interface Automation {
-  id: string;
-  name: string;
-  trigger: string;
-  cadence: string;
-  status: "Active" | "Paused" | "Needs review";
-  lastRun: string;
-  successRate: number;
-  owner: string;
-}
-
 export interface ActivityItem {
   id: string;
   actor: string;
